@@ -1,0 +1,252 @@
+Freight & Shipping Platform
+System Scope, Production Readiness, and Capacity Planning
+Version: 1.0 (Draft)
+Date: 2026-04-24
+
+============================================================
+1) SYSTEM DESIGN OVERVIEW (Backend + AI Services)
+============================================================
+
+High-level components:
+- Frontend portals:
+  - Shipper Portal (React)
+  - Carrier Portal (React)
+  - Admin Portal (React)
+- Node.js Backend API cluster:
+  - REST APIs (quotes, deal requests, shipments, notifications, profiles)
+  - Socket.IO for live tracking and real-time updates
+  - AI orchestration layer (calls pricing engine; falls back to lane history)
+  - Routing integration (Map preview + directions data)
+- Data layer:
+  - MongoDB Atlas (primary transactional storage)
+  - Redis (recommended for cache, rate limiting counters, socket pub/sub, hot tracking state)
+- AI layer:
+  - Python FastAPI pricing engine (model inference)
+  - Model artifacts from training pipeline (joblib + manifests)
+- Async/background:
+  - Worker queue for fanout and non-blocking jobs (recommended for scale)
+- Observability:
+  - logs, metrics, traces, alerts
+
+Core request flow (pricing):
+1. Frontend asks Node backend for recommendation
+2. Node tries Python pricing engine
+3. If pricing engine unavailable -> Node fallback to lane history from Mongo
+4. If lane history data also insufficient -> user gets clear "advisory unavailable" message
+
+Core request flow (live tracking):
+1. Carrier shares GPS -> POST /carrier/shipments/:id/location
+2. Backend validates + filters + stores ping + updates last known location
+3. Backend emits socket event to shipment room
+4. Shipper/Carrier/Admin subscribed to room receive updates
+5. UI map updates marker/route/ETA
+
+============================================================
+2) SCOPE DOCUMENT (FUNCTIONAL REQUIREMENTS COVERED)
+============================================================
+
+2.1 User and Access
+- Role-based authentication and authorization:
+  - Admin
+  - Customer (Shipper)
+  - Carrier
+- Secure login, token-based sessions, profile management
+
+2.2 Quote Management
+- Shipper creates quote with:
+  - pickup and delivery locations
+  - route preview and ETA
+  - cargo and pricing details
+- Quote lifecycle statuses (draft/submitted/accepted/completed/etc.)
+- Quote edit/delete request workflows
+
+2.3 Carrier Workflow
+- Carrier sees open quotes and quote details
+- Carrier submits deal request (price, route summary, truck, driver)
+- Carrier can start/deliver shipment and participate in chat
+
+2.4 Shipment and Live Tracking
+- Shipment creation linked to accepted quote/deal
+- Live location updates from carrier device/browser
+- Real-time map visibility to shipper and carrier
+- Current truck marker, ETA, remaining distance, route deviation (when valid)
+
+2.5 Notifications and Chat
+- Real-time and persisted notifications by role
+- Quote-level chat between shipper and carrier
+- Presence-aware behavior
+
+2.6 AI and Pricing
+- Primary: model inference via Python pricing engine
+- Fallback: lane-history based recommendation from Mongo approved deals
+- Graceful degradation with explicit user messaging when unavailable
+
+2.7 Admin and Operations
+- Admin views quote/shipment records
+- Admin can manage carriers/customers/trucks
+- Dashboard and analytics foundations
+
+============================================================
+3) PRODUCTION READINESS CHECKLIST
+============================================================
+
+3.1 Security and Secrets
+- [ ] Move all secrets from .env files to a secrets manager
+- [ ] Rotate exposed API keys/tokens immediately if previously leaked
+- [ ] Enforce HTTPS/TLS end-to-end
+- [ ] Restrict CORS to known production domains
+- [ ] Configure WAF rules for common attacks
+
+3.2 Platform and Deployments
+- [ ] Containerize backend and AI service
+- [ ] Deploy multiple stateless API replicas
+- [ ] Add health checks (/health, readiness, liveness)
+- [ ] Configure rolling deployment strategy with rollback
+- [ ] Ensure zero-downtime migration/deploy process
+
+3.3 Data and Storage
+- [ ] MongoDB Atlas production tier with backups enabled
+- [ ] Index critical collections/queries (quotes, deals, shipment pings)
+- [ ] Define TTL/retention policy for old tracking pings
+- [ ] Enable point-in-time restore where possible
+
+3.4 Performance and Scaling
+- [ ] Add Redis for caching, rate limiting, and socket scaling
+- [ ] Add worker queue for async processing
+- [ ] Add API request timeout and retry policy for external dependencies
+- [ ] Add circuit breaker for AI/routing integrations
+
+3.5 Observability and Reliability
+- [ ] Centralized structured logging
+- [ ] Metrics dashboard for p95/p99 latency, error rate, throughput
+- [ ] Distributed tracing for key user journeys
+- [ ] Alerts for high error rate, high latency, queue lag, DB saturation
+- [ ] Runbooks for incident response
+
+3.6 Quality and Governance
+- [ ] Load tests for peak traffic and tracking spikes
+- [ ] Security scan/dependency scan in CI
+- [ ] Contract/API schema validation
+- [ ] Backward compatibility checks for frontend/backend release
+
+============================================================
+4) CAPACITY PLANNING SHEET (STARTING NUMBERS)
+============================================================
+
+IMPORTANT:
+These are starting values for a first production baseline and should be
+validated by load testing and real traffic measurements.
+
+Assumptions:
+- 2,000 concurrent active users at peak
+- 300-600 active carriers sending location updates
+- Ping frequency effective average: 10-20s per active carrier
+- Moderate quote/search/chat activity
+
+4.1 Compute (API)
+- Node API pods:
+  - Start: 4 pods
+  - Each pod: 1 vCPU, 2 GB RAM
+  - Autoscale: 4 -> 20 pods based on CPU + request latency
+- Socket handling:
+  - Sticky sessions at LB OR Redis adapter for cross-pod socket rooms
+
+4.2 Redis
+- Start: 2-6 GB memory
+- Use cases:
+  - rate limit counters
+  - short-lived tracking state
+  - socket pub/sub adapter
+  - hot cache for route/quote data
+- Scale trigger:
+  - memory > 70%
+  - high command latency
+
+4.3 MongoDB Atlas
+- Start tier suggestion:
+  - M30 to M40 for initial production
+  - enable auto-scaling storage
+- Key index priorities:
+  - shipmentId + recordedAt for pings
+  - quote lane fields for fallback pricing lookup
+  - role/status/date for dashboard queries
+- Consider time-series/sharded approach when tracking volume grows heavily
+
+4.4 AI Service (pricing)
+- FastAPI replicas:
+  - Start: 2 replicas
+  - 1 vCPU, 2 GB RAM each (depends on model size)
+- Keep model loaded in memory
+- Timeout budget from Node:
+  - 2-5 seconds target for user-facing pricing calls
+
+4.5 Expected carrier tracking throughput (starter)
+- 600 active carriers
+- 1 ping every 15 sec avg
+- ~40 pings/sec ingestion average
+- Burst handling target: 3x (120 pings/sec)
+
+4.6 Networking and edge
+- CDN in front of frontend static assets
+- WAF + rate limits at edge
+- API gateway/load balancer with keep-alive and compression
+
+============================================================
+5) SCALE STRATEGY FOR MILLIONS OF REQUESTS
+============================================================
+
+For millions of requests/day and sustained high tracking load:
+
+Phase A (near-term)
+- Horizontal API autoscaling
+- Redis-based socket scaling + cache
+- Strict ping dedupe/noise filtering
+- Retention policy to reduce DB growth
+
+Phase B (mid-scale)
+- Introduce event stream (Kafka/Redis Streams) for GPS ingestion
+- Separate write pipeline from read API
+- Hot state in Redis; long-term history in Mongo/time-series store
+- Read replicas for analytics/reporting
+
+Phase C (large-scale)
+- Partition/shard tracking data by shipment/carrier and time
+- Region-aware deployment for latency
+- Dedicated tracking service separated from core quote service
+- Backpressure controls + adaptive sampling
+- Advanced geospatial indexing and query partitioning
+
+============================================================
+6) DEFINITIONS (NON-TECHNICAL)
+============================================================
+
+CDN:
+- Content Delivery Network.
+- A global network that serves frontend files (JS/CSS/images) from nearby
+  servers so pages load faster.
+
+WAF:
+- Web Application Firewall.
+- A protective filter in front of your app/API that blocks malicious traffic
+  (e.g., common attacks, bot abuse patterns).
+
+SLO:
+- Service Level Objective.
+- A reliability target you promise internally.
+- Example: "99.9% of tracking API requests respond within 500 ms each month."
+
+Related terms:
+- SLA: external customer-facing commitment.
+- SLI: the actual measured metric (latency, uptime, error rate).
+
+============================================================
+7) DEMO TALK TRACK (SHORT)
+============================================================
+
+Suggested demo explanation:
+"Our backend first uses a trained AI pricing model. If AI is unavailable,
+we use real approved lane history from Mongo as a safe fallback. If both are
+not sufficient, we return a transparent unavailable message rather than
+guessing. For live tracking, carriers stream GPS updates, backend validates
+and broadcasts in real time through socket rooms to shipper and carrier maps."
+

@@ -1,0 +1,730 @@
+openapi: 3.0.3
+info:
+  title: Freight & Shipping API
+  description: |
+    Backend API (Express + MongoDB). **Auth:** call `POST /api/v1/auth/login`, copy `accessToken`, click **Authorize** and enter `Bearer <accessToken>` (or paste token only; Swagger adds Bearer).
+
+    Admin routes require role `admin`. Create an admin with `npm run seed:admin` (see `.env`).
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:4000
+    description: Local (default PORT=4000)
+
+tags:
+  - name: Health
+  - name: Auth
+  - name: Admin — Dashboard
+  - name: Admin — Customers
+  - name: Admin — Carriers
+  - name: Admin — Trucks
+  - name: Admin — Records
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness check
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  uptime:
+                    type: number
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Access and refresh tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "401":
+          description: Invalid credentials
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Refresh session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        "200":
+          description: New tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout (clears refresh token server-side)
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: No content
+        "401":
+          description: Unauthorized
+
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeResponse"
+
+  /api/v1/admin/dashboard/summary:
+    get:
+      tags: [Admin — Dashboard]
+      summary: Dashboard totals
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Summary counts
+        "403":
+          description: Not admin
+
+  /api/v1/admin/dashboard/quotes-trend:
+    get:
+      tags: [Admin — Dashboard]
+      summary: Daily quotes received (for charts)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: period
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [week, month, year]
+      responses:
+        "200":
+          description: Time series
+
+  /api/v1/admin/dashboard/shipment-outcomes:
+    get:
+      tags: [Admin — Dashboard]
+      summary: Completed shipments vs lost leads (pie)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Counts and segments
+
+  /api/v1/admin/dashboard/portal-signups-trend:
+    get:
+      tags: [Admin — Dashboard]
+      summary: Shippers and carriers joined (grouped bar chart series)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: granularity
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [day, week, month, year]
+      responses:
+        "200":
+          description: Time series with shippersJoined and carriersJoined per bucket
+
+  /api/v1/admin/customers:
+    get:
+      tags: [Admin — Customers]
+      summary: List customers
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated list
+    post:
+      tags: [Admin — Customers]
+      summary: Create customer (user + profile)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCustomer"
+      responses:
+        "201":
+          description: Created
+
+  /api/v1/admin/customers/{customerId}:
+    parameters:
+      - $ref: "#/components/parameters/CustomerId"
+    get:
+      tags: [Admin — Customers]
+      summary: Get customer
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Customer detail
+    patch:
+      tags: [Admin — Customers]
+      summary: Update customer
+      security:
+        - bearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCustomer"
+      responses:
+        "200":
+          description: Updated
+    delete:
+      tags: [Admin — Customers]
+      summary: Delete customer (cascades related data)
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Deleted
+
+  /api/v1/admin/carriers:
+    get:
+      tags: [Admin — Carriers]
+      summary: List carriers
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated list
+    post:
+      tags: [Admin — Carriers]
+      summary: Create carrier (user + profile)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCarrier"
+      responses:
+        "201":
+          description: Created
+
+  /api/v1/admin/carriers/{carrierId}:
+    parameters:
+      - $ref: "#/components/parameters/CarrierId"
+    get:
+      tags: [Admin — Carriers]
+      summary: Get carrier
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Carrier detail
+    patch:
+      tags: [Admin — Carriers]
+      summary: Update carrier
+      security:
+        - bearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCarrier"
+      responses:
+        "200":
+          description: Updated
+    delete:
+      tags: [Admin — Carriers]
+      summary: Delete carrier (cascades trucks, related quotes/shipments)
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Deleted
+
+  /api/v1/admin/carriers/{carrierId}/trucks:
+    parameters:
+      - $ref: "#/components/parameters/CarrierId"
+    get:
+      tags: [Admin — Trucks]
+      summary: List trucks for carrier
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: List
+    post:
+      tags: [Admin — Trucks]
+      summary: Add truck
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTruck"
+      responses:
+        "201":
+          description: Created
+
+  /api/v1/admin/carriers/{carrierId}/trucks/{truckId}:
+    parameters:
+      - $ref: "#/components/parameters/CarrierId"
+      - $ref: "#/components/parameters/TruckId"
+    patch:
+      tags: [Admin — Trucks]
+      summary: Update truck
+      security:
+        - bearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTruck"
+      responses:
+        "200":
+          description: Updated
+    delete:
+      tags: [Admin — Trucks]
+      summary: Delete truck
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Deleted
+
+  /api/v1/admin/quotes:
+    post:
+      tags: [Admin — Records]
+      summary: Create quote (for analytics / pipeline)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateQuote"
+      responses:
+        "201":
+          description: Created
+
+  /api/v1/admin/shipments:
+    post:
+      tags: [Admin — Records]
+      summary: Create shipment
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateShipment"
+      responses:
+        "201":
+          description: Created
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Paste access token from login (or `Bearer <token>`).
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    CustomerId:
+      name: customerId
+      in: path
+      required: true
+      schema:
+        type: string
+    CarrierId:
+      name: carrierId
+      in: path
+      required: true
+      schema:
+        type: string
+    TruckId:
+      name: truckId
+      in: path
+      required: true
+      schema:
+        type: string
+
+  schemas:
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+
+    LoginResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresIn:
+          type: string
+          example: 15m
+        user:
+          type: object
+          properties:
+            id:
+              type: string
+            email:
+              type: string
+            role:
+              type: string
+              enum: [admin, customer, carrier]
+
+    MeResponse:
+      type: object
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+
+    CreateCustomer:
+      type: object
+      required:
+        - email
+        - password
+        - companyName
+        - contactName
+        - phone
+        - addressLine1
+        - city
+        - stateOrRegion
+        - postalCode
+        - country
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+          description: Min 12 chars, upper, lower, digit, special
+        companyName:
+          type: string
+        contactName:
+          type: string
+        phone:
+          type: string
+        addressLine1:
+          type: string
+        addressLine2:
+          type: string
+        city:
+          type: string
+        stateOrRegion:
+          type: string
+        postalCode:
+          type: string
+        country:
+          type: string
+        taxId:
+          type: string
+        notes:
+          type: string
+
+    UpdateCustomer:
+      type: object
+      description: All fields optional; include only what changes
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+        isActive:
+          type: boolean
+        companyName:
+          type: string
+        contactName:
+          type: string
+        phone:
+          type: string
+        addressLine1:
+          type: string
+        addressLine2:
+          type: string
+        city:
+          type: string
+        stateOrRegion:
+          type: string
+        postalCode:
+          type: string
+        country:
+          type: string
+        taxId:
+          type: string
+        notes:
+          type: string
+
+    CreateCarrier:
+      type: object
+      required:
+        - email
+        - password
+        - companyName
+        - contactName
+        - phone
+        - addressLine1
+        - city
+        - stateOrRegion
+        - postalCode
+        - country
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+        companyName:
+          type: string
+        contactName:
+          type: string
+        phone:
+          type: string
+        dotNumber:
+          type: string
+        mcNumber:
+          type: string
+        insuranceProvider:
+          type: string
+        insurancePolicyNumber:
+          type: string
+        insuranceExpiryDate:
+          type: string
+          format: date-time
+        addressLine1:
+          type: string
+        addressLine2:
+          type: string
+        city:
+          type: string
+        stateOrRegion:
+          type: string
+        postalCode:
+          type: string
+        country:
+          type: string
+        notes:
+          type: string
+
+    UpdateCarrier:
+      type: object
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+        isActive:
+          type: boolean
+        companyName:
+          type: string
+        contactName:
+          type: string
+        phone:
+          type: string
+        dotNumber:
+          type: string
+        mcNumber:
+          type: string
+        insuranceProvider:
+          type: string
+        insurancePolicyNumber:
+          type: string
+        insuranceExpiryDate:
+          type: string
+          format: date-time
+        addressLine1:
+          type: string
+        addressLine2:
+          type: string
+        city:
+          type: string
+        stateOrRegion:
+          type: string
+        postalCode:
+          type: string
+        country:
+          type: string
+        notes:
+          type: string
+
+    CreateTruck:
+      type: object
+      required:
+        - vin
+        - licensePlate
+        - truckType
+        - capacityWeightKg
+        - yearManufactured
+      properties:
+        vin:
+          type: string
+        licensePlate:
+          type: string
+        truckType:
+          type: string
+        capacityWeightKg:
+          type: number
+        yearManufactured:
+          type: integer
+        status:
+          type: string
+          enum: [active, maintenance, inactive]
+        notes:
+          type: string
+
+    UpdateTruck:
+      type: object
+      properties:
+        vin:
+          type: string
+        licensePlate:
+          type: string
+        truckType:
+          type: string
+        capacityWeightKg:
+          type: number
+        yearManufactured:
+          type: integer
+        status:
+          type: string
+          enum: [active, maintenance, inactive]
+        notes:
+          type: string
+
+    CreateQuote:
+      type: object
+      required:
+        - customerProfileId
+        - originSummary
+        - destinationSummary
+        - cargoDescription
+        - amount
+      properties:
+        customerProfileId:
+          type: string
+        carrierProfileId:
+          type: string
+        originSummary:
+          type: string
+        destinationSummary:
+          type: string
+        cargoDescription:
+          type: string
+        amount:
+          type: number
+        currency:
+          type: string
+          default: USD
+        status:
+          type: string
+        receivedAt:
+          type: string
+          format: date-time
+
+    CreateShipment:
+      type: object
+      required:
+        - customerProfileId
+        - carrierProfileId
+        - revenue
+      properties:
+        quoteId:
+          type: string
+        customerProfileId:
+          type: string
+        carrierProfileId:
+          type: string
+        referenceCode:
+          type: string
+        status:
+          type: string
+          enum: [pending, in_progress, completed, cancelled]
+        revenue:
+          type: number
+        currency:
+          type: string
+        startedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time

@@ -1,0 +1,107 @@
+@import "tailwindcss";
+
+:root {
+  /* Centered main column on ultra-wide monitors (admin + portals) */
+  --app-content-max: 96rem;
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* Fluid base: ~14px phones → ~17px large / zoom-friendly; scales Tailwind rem utilities */
+  font-size: clamp(0.875rem, 0.16rem + 0.95vw, 1.0625rem);
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  min-height: 100svh;
+  background-color: #f8fafc;
+  color: #0f172a;
+  line-height: 1.5;
+}
+
+#root {
+  min-height: 100dvh;
+}
+
+@layer components {
+  .input {
+    @apply mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500;
+  }
+}
+
+@keyframes ai-wave-pulse {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.55;
+  }
+  70% {
+    transform: scale(1.95);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+@keyframes ai-working-bob {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-2px) scale(1.08);
+  }
+}
+
+.ai-wave-icon {
+  --ai-wave-color: rgba(20, 184, 166, 0.38);
+  position: relative;
+  display: inline-flex;
+  height: 1.35rem;
+  width: 1.35rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.ai-wave-icon::before,
+.ai-wave-icon::after {
+  content: "";
+  position: absolute;
+  inset: -0.15rem;
+  border-radius: 9999px;
+  border: 1px solid var(--ai-wave-color);
+  animation: ai-wave-pulse 1.8s ease-out infinite;
+}
+
+.ai-wave-icon::after {
+  animation-delay: 0.9s;
+}
+
+.ai-wave-icon__emoji {
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.ai-wave-icon--working::before,
+.ai-wave-icon--working::after {
+  animation-duration: 0.95s;
+}
+
+.ai-wave-icon--working .ai-wave-icon__emoji {
+  animation: ai-working-bob 0.8s ease-in-out infinite;
+}
+
+.ai-wave-icon--teal {
+  --ai-wave-color: rgba(20, 184, 166, 0.45);
+}
+
+.ai-wave-icon--orange {
+  --ai-wave-color: rgba(251, 146, 60, 0.5);
+}

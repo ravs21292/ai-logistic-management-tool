@@ -1,0 +1,99 @@
+Scaling plan: freight_and_shipping_manage (brainstorm notes)
+Date: 2026-04-14
+
+Goal
+- Prepare architecture to scale toward ~100k users.
+- Keep GPS tracking smooth and chat responsive.
+- Evolve safely from current system without risky rewrite.
+
+Recommended strategy
+1) Harden current modular monolith first
+- Define clear domain boundaries:
+  Auth, Quotes/Bidding, Shipments, Tracking, Chat, Notifications, Billing, Analytics.
+- Add idempotency and retry-safe operations for critical actions.
+- Add observability first:
+  request latency, websocket connection count, queue lag, GPS ingest p95, DB query p95.
+- Use this production telemetry to decide what to extract first.
+
+2) Extract services in this order
+- Tracking service (highest write volume)
+- Chat/Realtime service
+- Notification service
+- Core business services (Quotes/Bids, Shipments)
+- Auth/Identity (can remain centralized earlier)
+
+Target service boundaries
+- API Gateway / BFF
+  - AuthN/AuthZ, rate limits, routing, API composition
+- Identity Service
+  - user lifecycle, roles, tokens, sessions
+- Quote & Bidding Service
+  - quote lifecycle, bid/deal request handling, approvals/rejections
+- Shipment Service
+  - shipment creation and status transitions
+- Tracking Service
+  - GPS ingest, filtering, latest location, ETA/deviation workers
+- Chat Service
+  - quote/shipment chat, delivery/read receipts, websocket fanout
+- Notification Service
+  - in-app/push/email/SMS delivery and preferences
+- Analytics Service
+  - materialized views, trend APIs, BI reporting
+
+Database approach (polyglot persistence)
+- Use database-per-service (no cross-service direct writes).
+- Suggested mapping:
+  - PostgreSQL (OLTP transactions): Auth, Quotes, Shipments, Billing
+  - Chat store: PostgreSQL or MongoDB
+  - Tracking points (time-series heavy): TimescaleDB or ClickHouse
+  - Redis: cache, sessions, presence, rate limiting, pub/sub helpers
+  - OpenSearch (optional): full-text/global search needs
+
+Consistency and messaging
+- Event bus (Kafka/RabbitMQ/NATS) for domain events.
+- Outbox pattern for reliable event publishing.
+- Saga style orchestration for multi-service workflows.
+
+Realtime at scale
+- Websocket tier behind gateway.
+- Redis-backed presence and room routing.
+- Chat write path: persist quickly, fanout asynchronously.
+- Tracking ingest path:
+  validate -> normalize -> queue -> worker persist -> publish latest-position event.
+- Heavy calculations (ETA/deviation/alerts) done asynchronously by workers.
+
+Scale controls and reliability
+- Stateless services in Kubernetes/ECS, autoscale by CPU and queue lag.
+- Separate scaling for API, websocket, tracking workers, notification workers.
+- Backpressure and protection:
+  per-device GPS rate limits, duplicate suppression/coalescing, DLQ for failed jobs.
+- Partition or shard hot tables early (tracking and chat).
+- SLOs:
+  chat send latency, GPS ingest p95, quote action latency, notification latency.
+- Security:
+  mTLS service-to-service, scoped JWT, audit logs, PII encryption.
+- DR:
+  backups + restore drills, multi-AZ, failover runbooks.
+- Cost:
+  retention and archival policy for old GPS/chat events.
+
+90-day rollout suggestion
+- Phase 1 (0-30d): observability, load tests, contracts, queue introduction.
+- Phase 2 (30-60d): extract Tracking + Chat services.
+- Phase 3 (60-90d): extract Notifications + Analytics pipeline, harden scaling.
+
+Important clarification on "multiple databases"
+- It does NOT mean you must use all databases from day one.
+- Start simple:
+  PostgreSQL + Redis can already scale very far.
+- Add specialized stores only when specific bottlenecks appear:
+  - TimescaleDB/ClickHouse if GPS volume is high and analytics queries become heavy
+  - OpenSearch if text search/filter relevance is insufficient in OLTP DB
+  - MongoDB for flexible document patterns (optional, use only if it clearly helps)
+
+Practical minimum to begin scaling
+- API Gateway + modular services
+- PostgreSQL for core transactional data
+- Redis for cache/rate-limit/presence
+- Message queue (Kafka/RabbitMQ/NATS)
+- Centralized observability (metrics/logs/traces)

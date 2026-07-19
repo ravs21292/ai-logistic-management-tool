@@ -1,0 +1,71 @@
+# Secrets & local env (keep *.example)
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build / compile output
+dist/
+**/dist/
+dist-ssr/
+build/
+**/build/
+*.tsbuildinfo
+Frontend/node_modules/.tmp/
+
+# Logs & debug
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Python (pricing engine)
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+myenv/
+ai_services/pricing_engine/artifacts/
+
+# Coverage / test caches
+coverage/
+.nyc_output/
+*.lcov
+
+# Local / tooling
+.cursor/
+*.local
+.cache/
+.tmp/
+temp/
+tmp/
+
+# Uploads / runtime data (if present)
+uploads/
+storage/
+*.pem
+*.key
+!*.key.example

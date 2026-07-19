@@ -1,0 +1,12 @@
+# Local artifacts (datasets + trained models) — keep out of git; regenerate via train script.
+artifacts/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+myenv/
+.env
+.env.local

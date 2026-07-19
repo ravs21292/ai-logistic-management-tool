@@ -1,0 +1,53 @@
+groups:
+  - name: freight_api
+    interval: 30s
+    rules:
+      - alert: FreightAPITargetDown
+        expr: up{job="freight-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Freight API scrape target is down"
+          description: "Prometheus cannot scrape the API /metrics endpoint."
+
+      - alert: FreightAPIHigh5xxRate
+        expr: |
+          (
+            sum(rate(http_request_duration_seconds_count{status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(http_request_duration_seconds_count[5m])), 0.001)
+          ) > 0.1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High rate of HTTP 5xx responses"
+          description: "More than 10% of measured API requests returned 5xx in the last 5 minutes."
+
+      - alert: FreightAPIHighP95Latency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket[5m]))
+          ) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High API latency (p95)"
+          description: "95th percentile request duration is above 2 seconds for 5 minutes."
+
+      - alert: FreightAPIElevated4xxRate
+        expr: |
+          (
+            sum(rate(http_request_duration_seconds_count{status_code=~"4.."}[5m]))
+            /
+            clamp_min(sum(rate(http_request_duration_seconds_count[5m])), 0.001)
+          ) > 0.5
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: "Very high rate of HTTP 4xx responses"
+          description: "More than half of requests returned 4xx (often auth or validation)."

@@ -1,0 +1,262 @@
+RAG System Explanation (Current Implementation)
+Project: freight_and_shipping_manage
+Stack: Node.js + Express + MongoDB Atlas + OpenAI (Embeddings + Chat)
+
+===============================================================================
+1) High-level architecture
+===============================================================================
+
+The assistant is implemented as a Node.js backend service with these major layers:
+
+1. API layer (Express routes/controllers)
+   - Admin uploads knowledge PDFs and manages sources.
+   - Customer/Carrier chat endpoints ask questions and receive answers (normal + SSE stream).
+
+2. Service layer (assistantChat.service.ts)
+   - Ingestion pipeline: parse text -> chunk -> embed -> store in MongoDB.
+   - Retrieval pipeline: query embed -> hybrid search -> top-k chunks.
+   - Answer generation: LLM receives only retrieved context + recent chat history.
+   - Guardrails: strict threshold for grounded retrieval before answering.
+
+3. Persistence layer (MongoDB via Mongoose)
+   - knowledge chunks (vector + metadata)
+   - chat threads
+   - chat messages (including system summaries)
+
+This is a classic production-style RAG service in Node.js with role-aware retrieval.
+
+===============================================================================
+2) Core data model for vector RAG
+===============================================================================
+
+Collection: knowledgeChunks (Mongoose model: KnowledgeChunk)
+
+Important fields:
+- sourceKey: logical document key (used for version/update lifecycle)
+- sourceId: unique chunk identifier
+- sourceType: faq_seed | pdf | markdown | manual
+- audience: shared | customer | carrier
+- title: chunk title shown internally
+- text: chunk content used for retrieval context
+- chunkHash: SHA-256 hash of chunk text (for incremental reuse)
+- chunkIndex: chunk number within the document
+- chunkTotal: total chunks from that ingestion run
+- embedding: numeric vector array from OpenAI embedding model
+- embeddingModel: embedding model name
+- version: currently 1 (extensible for future versioning)
+
+Indexes include:
+- sourceId + version unique
+- sourceKey + updatedAt
+- sourceKey + chunkHash
+- audience + updatedAt
+
+Why this is good:
+- You can re-upload with the same sourceKey and avoid re-embedding unchanged chunks.
+- You keep proper chunk metadata required for traceability and maintenance.
+
+===============================================================================
+3) Ingestion pipeline (PDF -> chunks -> vectors)
+===============================================================================
+
+Admin upload flow:
+1. Admin calls POST /api/v1/admin/ai/knowledge/pdf
+2. Controller uses pdf-parse to extract raw text from uploaded PDF
+3. Service ingestKnowledgeText(...) runs:
+   - chunking
+   - hash generation
+   - embedding calls for new chunks
+   - upsert-like behavior for reused chunks
+   - stale chunk deletion if replaceExisting=true
+
+Chunk strategy used right now:
+- During ingestion: chunkText(input, 1400, 220)
+  - max chunk size: ~1400 characters
+  - overlap: ~220 characters
+- Overlap preserves boundary context so semantic retrieval does not lose meaning.
+- Text is normalized (whitespace collapsed) before chunking.
+
+Incremental behavior:
+- If chunkHash already exists under the same sourceKey:
+  - chunk is reused (no new embedding call)
+  - metadata is refreshed
+- If chunk is new:
+  - new embedding is generated and stored
+- If replaceExisting=true:
+  - old chunks not in the new hash set are removed
+
+Upload response includes:
+- insertedChunks
+- reusedChunks
+- removedChunks
+
+This is exactly what you need to test v1 -> v2 document updates cleanly.
+
+===============================================================================
+4) Retrieval design (Hybrid + role filtering)
+===============================================================================
+
+Question answering uses retrieveChunks(question, audience, topK=4):
+
+Step A: query embedding
+- Query text is embedded with OpenAI.
+- Small in-memory cache is used (size 500) to reduce repeated embedding calls.
+
+Step B: role/audience filter
+- Only chunks for:
+  - shared
+  - and current role (customer or carrier)
+
+Step C: hybrid retrieval (dense + BM25)
+- Primary path: MongoDB Atlas $vectorSearch on embedding field
+- Fallback path: app-level cosine similarity on up to 500 chunks, then keep top
+  HYBRID_RERANK_POOL_MAX candidates for lexical rerank
+
+Hybrid reranking score:
+- Dense score: Atlas vectorSearchScore, or cosine similarity between query and chunk embeddings
+- Lexical score: Okapi BM25 computed in Node.js over the candidate document set (title + body text)
+- Each component is min-max normalized to [0,1] within the candidate batch, then combined:
+  HYBRID_VECTOR_WEIGHT * dense_norm + HYBRID_BM25_WEIGHT * bm25_norm
+- If query embeddings are unavailable (no API key / failure): BM25-only over the latest
+  BM25_FALLBACK_DOC_LIMIT chunks (scores normalized the same way)
+
+No re-embedding is required for BM25: it uses stored chunk text at query time.
+
+Top-k:
+- final top 4 chunks are selected and passed to generation.
+
+===============================================================================
+5) Hard guardrails against LLM prior-knowledge leakage
+===============================================================================
+
+Main guardrail:
+- ASSISTANT_MIN_GROUNDED_SCORE (env, default 0.28)
+
+Behavior:
+- If no chunks OR top score < threshold:
+  - assistant returns out-of-scope logistics-safe response
+  - no free-form answer from model priors
+
+This check is applied in:
+- non-stream path (sendMessage/generateAssistantReply)
+- stream path (streamMessage)
+
+Additional safeguards:
+- system prompt instructs model to use only context docs + recent chat
+- normalizeAssistantAnswer converts blunt "I do not know" style outputs into polite business-safe responses
+
+Net effect:
+- assistant is constrained to your ingested knowledge (plus in-thread context),
+  significantly reducing unguided hallucinated/domain-external answers.
+
+===============================================================================
+6) Token limits and context window strategy
+===============================================================================
+
+Approx token estimator:
+- estimateTokens(text) = ceil(characters / 4)
+- lightweight approximation for operational control
+
+Context window:
+- ASSISTANT_CONTEXT_MAX_TOKENS (default 2200)
+- buildContextWindow() walks recent messages from newest to oldest
+  until token budget is reached
+
+Long thread memory:
+- ASSISTANT_SUMMARY_TRIGGER_TOKENS (default 3500)
+- when history grows large, older turns are summarized into one system memory message
+- older detailed messages are deleted after summary insertion
+- keeps continuity while controlling prompt size/cost/latency
+
+Timeout controls:
+- OPENAI_TIMEOUT_MS for API calls
+- stream path uses a larger timeout multiplier for SSE
+
+===============================================================================
+7) Streaming (SSE) behavior
+===============================================================================
+
+In stream mode:
+- backend calls OpenAI with stream=true
+- parses SSE "data:" lines
+- forwards tokens to frontend via onToken callback
+- persists final assistant answer in AssistantMessage collection
+
+If stream fails or returns empty:
+- backend falls back to non-stream generation path
+
+This keeps UX smooth while retaining reliability.
+
+===============================================================================
+8) Admin management and safety controls
+===============================================================================
+
+Admin operations:
+- Upload knowledge PDF
+- List knowledge sources
+- Delete source by sourceKey
+- Clear library:
+  - custom only
+  - or include seeded FAQ
+
+Frontend currently has warning confirmation prompts before clear actions
+to prevent accidental destructive deletion.
+
+===============================================================================
+9) Why this design is strong for your use-case
+===============================================================================
+
+1) Role-aware retrieval:
+   Carrier and Customer answers are filtered by audience plus shared docs.
+
+2) Incremental update efficiency:
+   Hash-based chunk reuse avoids unnecessary re-embeddings on re-upload.
+
+3) Grounded answer discipline:
+   Score threshold blocks weakly grounded answers.
+
+4) Cost and latency control:
+   Context budget, summarization, and embedding cache reduce overhead.
+
+5) Operational maintainability:
+   sourceKey-based lifecycle allows clean replace/delete/clear workflows.
+
+===============================================================================
+10) Practical note on "vector data in MongoDB Atlas"
+===============================================================================
+
+Embeddings are stored directly in each knowledge chunk document as numeric arrays
+under `embedding`. Atlas Vector Search index (`knowledge_embedding_index`) uses this
+field for ANN retrieval. If index is not present/misconfigured, service falls back to
+application-level cosine ranking so system still works (with potentially lower scale).
+
+===============================================================================
+11) Config knobs you can tune
+===============================================================================
+
+Key environment variables:
+- OPENAI_MODEL
+- OPENAI_EMBEDDING_MODEL
+- OPENAI_TIMEOUT_MS
+- ASSISTANT_KNOWLEDGE_UPLOAD_MAX_BYTES
+- ASSISTANT_CONTEXT_MAX_TOKENS
+- ASSISTANT_SUMMARY_TRIGGER_TOKENS
+- ASSISTANT_MIN_GROUNDED_SCORE
+- HYBRID_VECTOR_WEIGHT
+- HYBRID_BM25_WEIGHT
+- BM25_K1
+- BM25_B
+- HYBRID_RERANK_POOL_MAX
+- BM25_FALLBACK_DOC_LIMIT
+- FAQ_RATE_LIMIT_WINDOW_MS
+- FAQ_RATE_LIMIT_MAX
+
+Tuning guidance:
+- Increase ASSISTANT_MIN_GROUNDED_SCORE for stricter grounding.
+- Increase context tokens if you want more chat memory (higher cost).
+- Keep overlap non-zero to reduce boundary misses in retrieval.
+- Raise HYBRID_BM25_WEIGHT if queries are keyword-heavy; raise HYBRID_VECTOR_WEIGHT for paraphrases.
+
+===============================================================================
+End of document
+===============================================================================

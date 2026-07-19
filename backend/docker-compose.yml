@@ -1,0 +1,24 @@
+services:
+  # mongodb:
+  #   image: mongo:7
+  #   container_name: freight_mongodb
+  #   restart: unless-stopped
+  #   ports:
+  #     - "27017:27017"
+  #   environment:
+  #     MONGO_INITDB_DATABASE: freight_shipping
+  #   volumes:
+  #     - mongo_data:/data/db
+  redis:
+    image: redis:7-alpine
+    container_name: freight_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--save", "60", "1000", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+
+volumes:
+  #mongo_data:
+  redis_data:

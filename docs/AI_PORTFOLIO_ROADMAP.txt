@@ -1,0 +1,160 @@
+================================================================================
+FREIGHT & SHIPPING MANAGE — AI / PRODUCT ROADMAP (PORTFOLIO + 1-WEEK DEMO PLAN)
+================================================================================
+Purpose:
+  - Single reference for suggested feature order (full explanations).
+  - End goal: a credible “real product” story with multiple AI surfaces.
+  - Time box: ~1 week → prioritize 2 AI features you can demo; optional 3rd if time remains.
+
+--------------------------------------------------------------------------------
+PART A — SUGGESTED ORDER (FULL EXPLANATIONS)
+--------------------------------------------------------------------------------
+
+The order below is intentional: earlier items build domain credibility and data
+without requiring heavy ML; later items add stronger “AI portfolio” signals.
+
+(1) ADMIN LANE ANALYTICS (OR LIGHT OPERATIONS DASHBOARD)
+  What it is:
+    Dashboards for quote volume, median agreed price by lane (pickup area →
+    delivery area), quote-to-deal conversion, and maybe “stuck” quotes (open too
+    long). Uses data you already store in Mongo (quotes, deal requests, statuses).
+
+  Why first:
+    - Shows you understand logistics as a business (lanes, conversion), not only
+      a single ML endpoint.
+    - Mostly aggregation + charts; can ship without new models.
+    - Interview story: “We instrument the marketplace before we optimize it.”
+
+  AI angle (optional add-on):
+    - Simple anomaly flags: e.g. median price this week vs last month on a lane
+      (rule-based or z-score), not necessarily a neural net.
+
+(2) CO₂ / DISTANCE REPORTING (SUSTAINABILITY ANGLE)
+  What it is:
+    For each quote or shipment, estimate CO₂ using great-circle distance (you
+    already have Haversine km) × a configurable emission factor per mode (e.g.
+    truck class). Show “approx. X kg CO₂ for this move” on quote detail or export.
+
+  Why early:
+    - Ties directly to your existing distance logic; easy to explain in a demo.
+    - ESG is salient in logistics hiring conversations.
+    - Can stay transparent: “estimate based on straight-line distance; routing
+      would refine this.”
+
+  AI angle:
+    - Usually rule/formula-based first; ML only if you later predict mode or
+      actual fuel from history.
+
+(3) GROUNDED FAQ / IN-APP ASSISTANT (RAG — RETRIEVAL-AUGMENTED GENERATION)
+  What it is:
+    A chat panel that answers questions using only your own content: help copy,
+    glossary of terms (FTL, LTL, detention, etc.), and links to screens. Flow:
+    user question → retrieve top chunks from a small knowledge base → LLM answers
+    with citations. No hallucinated “policy” if you constrain prompts.
+
+  Why it matters for portfolio:
+    - This is what many teams actually ship: grounded assistants, not raw chatGPT
+      on the homepage.
+    - Clear story: safety, citations, domain vocabulary (logistics).
+
+  Stack sketch:
+    - Embeddings + vector store (or even keyword search v1) + OpenAI (or similar)
+      for generation; Node API route `/api/v1/assistant/chat`.
+
+(4) DOCUMENT CLASSIFICATION OR LIGHT EXTRACTION
+  What it is:
+    Carriers or shippers upload PDFs (BOL, POD, invoice). Classify document type
+    and optionally extract fields (dates, reference numbers) into JSON for review.
+
+  Why strong for resume:
+    - Classic “document AI” use case; employers recognize it.
+    - Start with ONE document type and “human confirm” to keep 1-week scope honest.
+
+(5) BID COACH OR QUOTE COPILOT (TOOL-USING “AGENTIC” DEMO)
+  What it is:
+    Narrow assistant: e.g. carrier side explains fair band vs shipper amount using
+    structured context only; or shipper side walks through required fields and
+    calls your existing APIs (lane median, price recommendation) as tools.
+
+  Why later in the list:
+    - Powerful demo but easy to over-scope; best after one grounded pattern (RAG
+      or strict tool calls) is proven.
+
+--------------------------------------------------------------------------------
+PART B — “MINIMUM 2–3 AI FEATURES” FOR A SOLID DEMO
+--------------------------------------------------------------------------------
+
+For a portfolio you want at least:
+  - One ML / numeric intelligence feature (you already have: pricing engine).
+  - One language / retrieval feature (grounded assistant OR document assist).
+  - Optional third: sustainability (CO₂) as “smart reporting” or anomaly on admin.
+
+Concrete mapping:
+  Feature A (already in project): ML price advisory + carrier fair band (XGBoost +
+    calibration / lane fallback). Demo: shipper “Get recommendation” + carrier
+    quote page band + model/dataset labels.
+
+  Feature B (add in ~1 week): Grounded logistics FAQ assistant (RAG) OR document
+    upload classify/extract (pick one for depth).
+
+  Feature C (optional same week if fast): CO₂ estimate on quote detail using
+    existing km + simple factor (fast to ship, strong narrative).
+
+--------------------------------------------------------------------------------
+PART C — 1-WEEK PLAN (RECOMMENDED: TWO AI FEATURES YOU CAN DEMO)
+--------------------------------------------------------------------------------
+
+Assumption: ~1 week full-time or equivalent focused blocks.
+
+WEEK GOAL
+  Ship two demonstrable AI features end-to-end (UI + API + env/config), plus a
+  short README section “How to run the demo.”
+
+RECOMMENDED PAIR (BEST BANG FOR TIME)
+  1) KEEP & POLISH EXISTING: Pricing ML + lane fallback (already there)
+     - Ensure one clean demo path: train or CSV, PRICING_ENGINE_BASE_URL, one
+       quote with pins + cargo, carrier sees same band.
+     - Prepare 2–3 talking points: distance = Haversine, model versioned, data
+       from Mongo for lane history when engine down.
+
+  2) ADD NEW: Grounded FAQ / Assistant (RAG-lite)
+     - Small `knowledge/` folder: 5–10 markdown or text chunks (glossary + how
+       quotes work in YOUR app).
+     - Backend: POST `/api/v1/assistant/chat` — embed query, retrieve top-k chunks,
+       call LLM with “answer only from context; if missing, say you don’t know.”
+     - Frontend: one page or slide-over “Ask about freight & this app” with
+       citations list.
+     - Why this for 1 week: No dependency on messy PDFs first; still clearly AI.
+
+ALTERNATIVE IF YOU PREFER DOCUMENT AI OVER CHAT
+  Replace (2) with: “Upload PDF → classify as BOL vs POD vs Other + show extracted
+  text snippet” using one cloud API or lightweight classifier; still 1-week sized
+  if scope is ONE doc type and review UI.
+
+OPTIONAL THIRD (HALF-DAY IF TIME LEFT)
+  CO₂ estimate: show “Approx. CO₂e: X kg” on shipper/carrier quote using km × factor
+  (constants in config). Mention as “sustainability insight” in demo script.
+
+--------------------------------------------------------------------------------
+PART D — WHAT TO SAY IN INTERVIEWS / DEMO (ONE PARAGRAPH)
+--------------------------------------------------------------------------------
+
+“This is a freight quote and deal workflow with Mongo-backed marketplace data. We
+use a versioned XGBoost pricing service trained on real or exported deal data, with
+Haversine distance and lane-level history as fallbacks. On top of that we added a
+grounded assistant that only answers from our logistics glossary and product docs,
+so we avoid hallucinated business rules. Optional CO₂ estimates make the distance
+metric tangible for ESG conversations.”
+
+--------------------------------------------------------------------------------
+PART E — AFTER THE WEEK (WHEN YOU HAVE MORE TIME)
+--------------------------------------------------------------------------------
+
+  - Admin lane analytics + simple anomaly (price drift).
+  - Document extraction on second doc type.
+  - Bid coach with strict tool calls to your pricing APIs.
+  - Plan-based pricing layers (your longer-term vision) as policy on top of base ML.
+
+================================================================================
+END OF FILE — Edit this file as your roadmap evolves.
+================================================================================
