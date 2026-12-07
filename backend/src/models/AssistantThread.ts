@@ -12,6 +12,10 @@ export interface IAssistantThread extends Document {
     flow: "create_quote";
     stage:
       | "confirm_start"
+      | "collect_pickup_address"
+      | "confirm_pickup_address"
+      | "collect_delivery_address"
+      | "confirm_delivery_address"
       | "collect_route_map"
       | "collect_pickup_at"
       | "confirm_pickup_at"
@@ -52,6 +56,10 @@ const assistantThreadSchema = new Schema<IAssistantThread>(
         type: String,
         enum: [
           "confirm_start",
+          "collect_pickup_address",
+          "confirm_pickup_address",
+          "collect_delivery_address",
+          "confirm_delivery_address",
           "collect_route_map",
           "collect_pickup_at",
           "confirm_pickup_at",

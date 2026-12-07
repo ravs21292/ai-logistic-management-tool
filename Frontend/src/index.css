@@ -32,6 +32,13 @@ body {
   }
 }
 
+/* Tailwind's image reset collapses Leaflet tiles into an empty grid. */
+.leaflet-container img,
+.leaflet-container .leaflet-tile {
+  max-width: none !important;
+  max-height: none !important;
+}
+
 @keyframes ai-wave-pulse {
   0% {
     transform: scale(0.9);

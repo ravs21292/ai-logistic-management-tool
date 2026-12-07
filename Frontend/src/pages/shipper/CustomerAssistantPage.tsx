@@ -37,6 +37,7 @@ export function CustomerAssistantPage() {
       sendMessage={customerApi.sendCustomerAssistantMessage}
       streamMessage={customerApi.streamCustomerAssistantMessage}
       initialThreadId={state.advisorThreadId}
+      enableVoice
     />
   );
 }

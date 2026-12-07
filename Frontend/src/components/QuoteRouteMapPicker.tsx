@@ -33,6 +33,15 @@ function MapFit({
   return null;
 }
 
+function MapInvalidateSize() {
+  const map = useMap();
+  useEffect(() => {
+    const id = window.setTimeout(() => map.invalidateSize(), 0);
+    return () => window.clearTimeout(id);
+  }, [map]);
+  return null;
+}
+
 function MapClickLayer({
   interactive,
   onPlace,
@@ -105,6 +114,7 @@ export function QuoteRouteMapPicker({
   onPlace,
   heightClass = "h-[280px]",
   markerStyle = "routePins",
+  singlePoint = false,
   pickupLabel,
   deliveryLabel,
   nearbyCarriers = [],
@@ -125,6 +135,8 @@ export function QuoteRouteMapPicker({
   onPlace?: (which: QuotePinRole, pt: { lat: number; lng: number }) => void;
   heightClass?: string;
   markerStyle?: "routePins" | "pin";
+  /** One pin. Click the map or drag the pin; hide the pickup/delivery chooser. */
+  singlePoint?: boolean;
   /** Optional tooltip label shown on hover for pickup marker (e.g. pickup area/address). */
   pickupLabel?: string | null;
   /** Optional tooltip label shown on hover for delivery marker (e.g. delivery area/address). */
@@ -199,7 +211,7 @@ export function QuoteRouteMapPicker({
 
   return (
     <div className="space-y-2">
-      {interactive && (
+      {interactive && !singlePoint && (
         <div className="flex flex-wrap gap-2 text-xs">
           <button
             type="button"
@@ -228,12 +240,16 @@ export function QuoteRouteMapPicker({
           </span>
         </div>
       )}
+      {interactive && singlePoint ? (
+        <p className="text-xs text-slate-500">Click the map or drag the pin to set this location.</p>
+      ) : null}
       <div className={clsx("relative z-0 w-full overflow-hidden rounded-md border border-slate-200", heightClass)}>
         <MapContainer center={center} zoom={initialZoom} className="h-full w-full" scrollWheelZoom={interactive}>
           <TileLayer
             attribution={tileAttribution}
             url={tileUrl}
           />
+          <MapInvalidateSize />
           <MapFit
             positions={fitPositions.length > 0 ? fitPositions : [center]}
             singlePointZoom={singlePointZoom ?? 14}
@@ -265,6 +281,17 @@ export function QuoteRouteMapPicker({
             <Marker
               position={[pickup.lat, pickup.lng]}
               icon={markerStyle === "pin" ? pickupPinIcon : pickupIcon}
+              draggable={interactive && singlePoint}
+              eventHandlers={
+                interactive && singlePoint
+                  ? {
+                      dragend: (e) => {
+                        const ll = (e.target as L.Marker).getLatLng();
+                        onPlace?.("pickup", { lat: ll.lat, lng: ll.lng });
+                      },
+                    }
+                  : undefined
+              }
             >
               {pickupLabel?.trim() ? (
                 <Tooltip direction="top" offset={[0, -12]} opacity={0.95}>

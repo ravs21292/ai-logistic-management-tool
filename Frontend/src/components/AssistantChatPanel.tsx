@@ -4,6 +4,12 @@ import { useNavigate } from "react-router-dom";
 import type { AssistantMessage, AssistantThread } from "@/api/types";
 import { getAxiosErrorMessage } from "@/lib/getAxiosErrorMessage";
 import { QuoteRouteMapPicker } from "@/components/QuoteRouteMapPicker";
+import { VoiceConversationOverlay } from "@/components/VoiceConversationOverlay";
+import {
+  useVoiceConversation,
+  type VoiceSendHooks,
+  type VoiceSendResult,
+} from "@/hooks/useVoiceConversation";
 import * as customerApi from "@/api/customerApi";
 import {
   clearOrchestrationStartIntent,
@@ -11,6 +17,18 @@ import {
   getConsumedQuoteActionIds,
   markQuoteActionConsumed,
 } from "@/lib/consumedQuoteActions";
+
+function voiceHintsFromActions(
+  actions: AssistantMessage["actions"]
+): Pick<VoiceSendResult, "silent" | "readyPrompt" | "extendedSilenceMs"> {
+  const vc = actions?.find((a) => a.type === "voice_control");
+  if (!vc?.payload) return {};
+  return {
+    silent: vc.payload.silent,
+    readyPrompt: vc.payload.readyPrompt,
+    extendedSilenceMs: vc.payload.extendedSilenceMs,
+  };
+}
 
 type Props = {
   accent: "teal" | "orange";
@@ -21,11 +39,16 @@ type Props = {
   deleteThread: (threadId: string) => Promise<void>;
   updateThreadTitle: (threadId: string, title: string) => Promise<AssistantThread>;
   listMessages: (threadId: string) => Promise<{ items: AssistantMessage[] }>;
-  sendMessage: (threadId: string, message: string) => Promise<{ userMessage: AssistantMessage; assistantMessage: AssistantMessage }>;
+  sendMessage: (
+    threadId: string,
+    message: string,
+    voiceMode?: boolean
+  ) => Promise<{ userMessage: AssistantMessage; assistantMessage: AssistantMessage }>;
   streamMessage: (
     threadId: string,
     message: string,
-    onToken: (token: string) => void
+    onToken: (token: string) => void,
+    voiceMode?: boolean
   ) => Promise<{ userMessage: AssistantMessage; assistantMessage: AssistantMessage }>;
   initialThreadId?: string;
   /** If true and no initialThreadId is provided, create and open a new thread on page load. */
@@ -34,6 +57,8 @@ type Props = {
   draftThreadStorageKey?: string;
   /** Optional sessionStorage key to remember the last active thread between page visits. */
   activeThreadStorageKey?: string;
+  /** Shipper-only: ChatGPT-like voice conversation (mic → advisor → speak). Carrier leaves this unset. */
+  enableVoice?: boolean;
 };
 
 function dayLabel(iso: string): string {
@@ -49,13 +74,17 @@ function cleanAssistantText(body: string): string {
   return body.replace(/\*\*/g, "");
 }
 
-function isOutOfScopeReply(body: string): boolean {
-  const t = body.toLowerCase();
-  return (
-    t.includes("i can help only with freight and logistics topics in this platform") ||
-    t.includes("i don’t have guidance for that in the current help content") ||
-    t.includes("i don’t know")
-  );
+const AUTO_QUOTE_FALLBACK_MESSAGE =
+  "I have your shipment details saved, but I could not finish creating the quote just now. Would you like me to try again?";
+
+/**
+ * The advisor reads this message aloud, so only server text the API tagged `voiceSafe` may be
+ * repeated — anything else could be an internal diagnostic.
+ */
+function autoQuoteFailureMessage(error: unknown): string {
+  const details = (error as { response?: { data?: { details?: { voiceSafe?: boolean } } } })?.response?.data?.details;
+  if (details?.voiceSafe !== true) return AUTO_QUOTE_FALLBACK_MESSAGE;
+  return getAxiosErrorMessage(error, AUTO_QUOTE_FALLBACK_MESSAGE);
 }
 
 function getDraftThreadId(key?: string): string | null {
@@ -115,25 +144,10 @@ export function AssistantChatPanel(props: Props) {
   const messagesViewportRef = useRef<HTMLDivElement | null>(null);
   const messagesBottomRef = useRef<HTMLDivElement | null>(null);
   const orchestrationStartedRef = useRef(new Set<string>());
-  const orchestrationAutoNavTimersRef = useRef<{ timeoutId: number; intervalId: number } | null>(null);
-  const orchestrationAutoNavScheduledMessageIdRef = useRef<string | null>(null);
-  const skippedOrchestrationAutoNavRef = useRef(new Set<string>());
-  const [orchestrationAutoRedirect, setOrchestrationAutoRedirect] = useState<{
-    messageId: string;
-    secondsLeft: number;
-  } | null>(null);
   const [orchestrationLaunching, setOrchestrationLaunching] = useState(false);
   /** Bump to re-render after sessionStorage consumed-action updates. */
   const [consumedQuoteIdsVersion, setConsumedQuoteIdsVersion] = useState(0);
 
-  const clearOrchestrationAutoNavTimers = () => {
-    const t = orchestrationAutoNavTimersRef.current;
-    if (t) {
-      window.clearTimeout(t.timeoutId);
-      window.clearInterval(t.intervalId);
-      orchestrationAutoNavTimersRef.current = null;
-    }
-  };
   const isQuoteActionConsumed = useCallback(
     (messageId: string) => {
       void consumedQuoteIdsVersion;
@@ -146,23 +160,8 @@ export function AssistantChatPanel(props: Props) {
     setConsumedQuoteIdsVersion((v) => v + 1);
   }, []);
 
-  const suggestionChips =
-    props.accent === "orange"
-      ? [
-          "How many shipments did I deliver last month?",
-          "How many deliveries in the last 15 days?",
-          "What is the total count of shipments I have delivered so far?",
-          "What was my revenue last month?",
-          "Total paid invoices this month?",
-          "Who was the customer for shipment SH-ABC123?",
-        ]
-      : [
-          "How do I create a better quote request?",
-          "How should I evaluate a carrier deal request?",
-          "What information helps pricing guidance accuracy?",
-        ];
   const lastAssistantMessage = [...messages].reverse().find((m) => m.role === "assistant");
-  const showSuggestionChips = Boolean(lastAssistantMessage && isOutOfScopeReply(lastAssistantMessage.body));
+  const suggestionChips = lastAssistantMessage?.suggestions ?? [];
   const latestAssistantWithRouteActionId =
     [...messages]
       .reverse()
@@ -319,24 +318,6 @@ export function AssistantChatPanel(props: Props) {
 
   const activeThread = useMemo(() => threads.find((t) => t.id === activeThreadId), [threads, activeThreadId]);
 
-  const createNewThread = async () => {
-    if (activeThreadId && messages.length === 0) {
-      toast.message("You are already in a new conversation.");
-      return;
-    }
-    try {
-      const row = await props.createThread();
-      setThreads((prev) => [row, ...prev]);
-      setActiveThreadId(row.id);
-      setMessages([]);
-      setErr(null);
-      setDraftThreadId(props.draftThreadStorageKey, row.id);
-      setActiveThreadIdPersisted(props.activeThreadStorageKey, row.id);
-    } catch (e) {
-      setErr(getAxiosErrorMessage(e, "Failed to create chat thread"));
-    }
-  };
-
   const removeThread = async (threadId: string) => {
     try {
       await props.deleteThread(threadId);
@@ -401,8 +382,8 @@ export function AssistantChatPanel(props: Props) {
     }
   };
 
-  const sendText = async (txt: string) => {
-    if (!txt) return;
+  const sendText = async (txt: string, hooks?: VoiceSendHooks): Promise<VoiceSendResult | null> => {
+    if (!txt) return null;
     let tid = activeThreadId;
     const pendingAssistantId = `pending-${Date.now()}`;
     const localUserId = `local-user-${Date.now()}`;
@@ -429,9 +410,20 @@ export function AssistantChatPanel(props: Props) {
         const v = messagesViewportRef.current;
         if (v) v.scrollTop = v.scrollHeight;
       });
-      const reply = await props.streamMessage(tid!, txt, (token) => {
-        setMessages((prev) => prev.map((m) => (m.id === pendingAssistantId ? { ...m, body: `${m.body}${token}` } : m)));
-      });
+      const isVoice = Boolean(hooks?.voiceMode);
+      let streamedBody = "";
+      const reply = await props.streamMessage(
+        tid!,
+        txt,
+        (token) => {
+          streamedBody += token;
+          setMessages((prev) =>
+            prev.map((m) => (m.id === pendingAssistantId ? { ...m, body: `${m.body}${token}` } : m))
+          );
+          hooks?.onAssistantPartial?.(cleanAssistantText(streamedBody));
+        },
+        isVoice
+      );
       setMessages((prev) =>
         prev.map((m) =>
           m.id === localUserId
@@ -445,9 +437,65 @@ export function AssistantChatPanel(props: Props) {
       setThreads((prev) =>
         prev.map((t) => (t.id === tid ? { ...t, lastMessageAt: new Date().toISOString(), title: t.title || txt.slice(0, 50) } : t))
       );
+      const actions = reply.assistantMessage.actions ?? [];
+      const autoCreateAction = actions.find(
+        (a) => a.type === "open_quote_orchestration" && a.payload?.autoCreate
+      );
+
+      // Voice mode: finish the quote fully server-side (no screen, no button) and speak the result.
+      if (isVoice && autoCreateAction) {
+        const quoteThreadId = autoCreateAction.payload?.threadId ?? tid!;
+        consumeQuoteAction(reply.assistantMessage.id);
+        try {
+          const auto = await customerApi.autoCompleteQuoteOrchestration(quoteThreadId);
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `auto-${Date.now()}`,
+              role: "assistant",
+              body: auto.message,
+              citations: [],
+              actions: [],
+              createdAt: new Date().toISOString(),
+            },
+          ]);
+          setThreads((prev) =>
+            prev.map((t) => (t.id === tid ? { ...t, lastMessageAt: new Date().toISOString() } : t))
+          );
+          return { assistantText: auto.message, pauseForUiAction: false, replaceSpeech: true };
+        } catch (autoErr) {
+          const msg = autoQuoteFailureMessage(autoErr);
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `auto-err-${Date.now()}`,
+              role: "assistant",
+              body: msg,
+              citations: [],
+              actions: [],
+              createdAt: new Date().toISOString(),
+            },
+          ]);
+          return { assistantText: msg, pauseForUiAction: false, replaceSpeech: true };
+        }
+      }
+
+      const pauseForUiAction =
+        !isVoice &&
+        actions.some(
+          (a) =>
+            a.type === "open_quote_orchestration" ||
+            a.type === "open_quote_form" ||
+            a.type === "open_route_picker"
+        );
+      return {
+        assistantText: cleanAssistantText(reply.assistantMessage.body ?? ""),
+        pauseForUiAction,
+        ...voiceHintsFromActions(actions),
+      };
     } catch (e) {
       try {
-        const fallback = await props.sendMessage(tid!, txt);
+        const fallback = await props.sendMessage(tid!, txt, Boolean(hooks?.voiceMode));
         setMessages((prev) =>
           prev.map((m) =>
             m.id === localUserId
@@ -459,11 +507,95 @@ export function AssistantChatPanel(props: Props) {
         );
         setErr(null);
         toast.message("Message sent via fallback mode.");
+        const actions = fallback.assistantMessage.actions ?? [];
+        const isVoice = Boolean(hooks?.voiceMode);
+        const autoCreateAction = actions.find(
+          (a) => a.type === "open_quote_orchestration" && a.payload?.autoCreate
+        );
+        if (isVoice && autoCreateAction) {
+          const quoteThreadId = autoCreateAction.payload?.threadId ?? tid!;
+          consumeQuoteAction(fallback.assistantMessage.id);
+          try {
+            const auto = await customerApi.autoCompleteQuoteOrchestration(quoteThreadId);
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `auto-${Date.now()}`,
+                role: "assistant",
+                body: auto.message,
+                citations: [],
+                actions: [],
+                createdAt: new Date().toISOString(),
+              },
+            ]);
+            return { assistantText: auto.message, pauseForUiAction: false, replaceSpeech: true };
+          } catch (autoErr) {
+            const msg = autoQuoteFailureMessage(autoErr);
+            return { assistantText: msg, pauseForUiAction: false, replaceSpeech: true };
+          }
+        }
+        const pauseForUiAction =
+          !isVoice &&
+          actions.some(
+            (a) =>
+              a.type === "open_quote_orchestration" ||
+              a.type === "open_quote_form" ||
+              a.type === "open_route_picker"
+          );
+        return {
+          assistantText: cleanAssistantText(fallback.assistantMessage.body ?? ""),
+          pauseForUiAction,
+          ...voiceHintsFromActions(actions),
+        };
       } catch (fallbackErr) {
         setErr(getAxiosErrorMessage(fallbackErr, "Failed to send message"));
+        return null;
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const voice = useVoiceConversation({
+    enabled: Boolean(props.enableVoice),
+    sendText,
+  });
+
+  /** Leave voice mode whenever the active conversation changes (switch / new / delete). */
+  const voiceThreadIdRef = useRef(activeThreadId);
+  useEffect(() => {
+    if (voiceThreadIdRef.current === activeThreadId) return;
+    voiceThreadIdRef.current = activeThreadId;
+    voice.exitVoice();
+  }, [activeThreadId, voice.exitVoice]);
+
+  const selectThread = (threadId: string) => {
+    if (threadId === activeThreadId) {
+      voice.exitVoice();
+      return;
+    }
+    setActiveThreadId(threadId);
+  };
+
+  const createNewThread = async () => {
+    // Always leave voice first so New chat never stays trapped under the overlay.
+    const wasVoiceActive = voice.active;
+    voice.exitVoice();
+    if (activeThreadId && messages.length === 0) {
+      // If voice was covering an empty chat, closing it is enough — don't spam the toast.
+      if (!wasVoiceActive) toast.message("You are already in a new conversation.");
+      return;
+    }
+    try {
+      const row = await props.createThread();
+      setThreads((prev) => [row, ...prev]);
+      setActiveThreadId(row.id);
+      setMessages([]);
+      setErr(null);
+      setDraftThreadId(props.draftThreadStorageKey, row.id);
+      setActiveThreadIdPersisted(props.activeThreadStorageKey, row.id);
+    } catch (e) {
+      setErr(getAxiosErrorMessage(e, "Failed to create chat thread"));
     }
   };
 
@@ -473,9 +605,6 @@ export function AssistantChatPanel(props: Props) {
       if (!action.payload?.rawMessage || !action.payload?.threadId) return;
       if (orchestrationStartedRef.current.has(messageId)) return;
       if (isQuoteActionConsumed(messageId)) return;
-      clearOrchestrationAutoNavTimers();
-      orchestrationAutoNavScheduledMessageIdRef.current = null;
-      setOrchestrationAutoRedirect(null);
       orchestrationStartedRef.current.add(messageId);
       setOrchestrationLaunching(true);
       try {
@@ -528,84 +657,10 @@ export function AssistantChatPanel(props: Props) {
     setConsumedQuoteIdsVersion((v) => v + 1);
   }, [props.accent, activeThreadId, messages]);
 
-  useEffect(() => {
-    if (props.accent !== "teal") {
-      clearOrchestrationAutoNavTimers();
-      orchestrationAutoNavScheduledMessageIdRef.current = null;
-      setOrchestrationAutoRedirect(null);
-      return;
-    }
-
-    const messageId = latestOrchestrationMessageId;
-    if (!messageId) {
-      clearOrchestrationAutoNavTimers();
-      orchestrationAutoNavScheduledMessageIdRef.current = null;
-      setOrchestrationAutoRedirect(null);
-      return;
-    }
-
-    if (
-      isQuoteActionConsumed(messageId) ||
-      skippedOrchestrationAutoNavRef.current.has(messageId) ||
-      orchestrationStartedRef.current.has(messageId)
-    ) {
-      clearOrchestrationAutoNavTimers();
-      orchestrationAutoNavScheduledMessageIdRef.current = null;
-      setOrchestrationAutoRedirect(null);
-      return;
-    }
-
-    const message = messages.find((m) => m.id === messageId);
-    const action = message?.actions?.find((a) => a.type === "open_quote_orchestration");
-    if (!action?.payload?.rawMessage || !action.payload?.threadId) return;
-
-    if (
-      orchestrationAutoNavTimersRef.current &&
-      orchestrationAutoNavScheduledMessageIdRef.current === messageId
-    ) {
-      return;
-    }
-
-    clearOrchestrationAutoNavTimers();
-    orchestrationAutoNavScheduledMessageIdRef.current = messageId;
-    let secondsLeft = 3;
-    setOrchestrationAutoRedirect({ messageId, secondsLeft });
-
-    const intervalId = window.setInterval(() => {
-      secondsLeft -= 1;
-      setOrchestrationAutoRedirect({ messageId, secondsLeft: Math.max(0, secondsLeft) });
-    }, 1000);
-
-    const timeoutId = window.setTimeout(() => {
-      window.clearInterval(intervalId);
-      orchestrationAutoNavTimersRef.current = null;
-      orchestrationAutoNavScheduledMessageIdRef.current = null;
-      setOrchestrationAutoRedirect(null);
-      void goQuoteOrchestration(action, messageId);
-    }, 3000);
-
-    orchestrationAutoNavTimersRef.current = { timeoutId, intervalId };
-  }, [props.accent, latestOrchestrationMessageId, consumedQuoteIdsVersion, messages, goQuoteOrchestration, isQuoteActionConsumed]);
-
-  useEffect(() => {
-    return () => {
-      clearOrchestrationAutoNavTimers();
-    };
-  }, []);
-
-  const skipOrchestrationAutoRedirect = (
-    action: NonNullable<AssistantMessage["actions"]>[number],
-    messageId: string
-  ) => {
-    skippedOrchestrationAutoNavRef.current.add(messageId);
-    clearOrchestrationAutoNavTimers();
-    orchestrationAutoNavScheduledMessageIdRef.current = null;
-    setOrchestrationAutoRedirect(null);
-    void goQuoteOrchestration(action, messageId);
-  };
-
   const shouldShowQuoteAction = useCallback(
     (message: AssistantMessage, action: NonNullable<AssistantMessage["actions"]>[number]) => {
+      // Voice auto-create actions must never show a button or open the orchestration screen.
+      if (action.payload?.autoCreate) return false;
       if (action.type === "open_quote_orchestration" && message.id !== latestOrchestrationMessageId) {
         return false;
       }
@@ -629,6 +684,7 @@ export function AssistantChatPanel(props: Props) {
   const onAssistantAction = (action: NonNullable<AssistantMessage["actions"]>[number], messageId: string) => {
     if (action.type === "open_route_picker") return;
     if (action.type === "open_quote_orchestration") {
+      if (action.payload?.autoCreate) return; // voice-only; never navigate
       void goQuoteOrchestration(action, messageId);
       return;
     }
@@ -680,7 +736,7 @@ export function AssistantChatPanel(props: Props) {
         Below sm: stack with chat first (flex-col-reverse) and a short thread strip at the bottom.
       */}
       <div className="flex min-h-0 flex-col-reverse gap-3 max-sm:h-[min(calc(100dvh_-_9.5rem),900px)] max-sm:min-h-[420px] sm:grid sm:h-[min(76dvh,780px)] sm:min-h-[480px] sm:max-h-[min(820px,90dvh)] sm:grid-cols-[minmax(200px,260px)_minmax(0,1fr)] sm:items-stretch">
-        <aside className="flex min-h-0 max-h-[min(240px,36vh)] flex-shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white p-3 shadow-sm sm:h-full sm:max-h-none sm:shrink-0 sm:overflow-hidden">
+        <aside className="relative z-40 flex min-h-0 max-h-[min(240px,36vh)] flex-shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white p-3 shadow-sm sm:h-full sm:max-h-none sm:shrink-0 sm:overflow-hidden">
           <p className="mb-2 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-slate-500 sm:hidden">
             Conversations
           </p>
@@ -720,7 +776,7 @@ export function AssistantChatPanel(props: Props) {
                         className="flex-1 rounded border border-slate-300 px-1.5 py-0.5 text-sm"
                       />
                     ) : (
-                      <button onClick={() => setActiveThreadId(t.id)} className="flex-1 truncate text-left font-medium">
+                      <button onClick={() => selectThread(t.id)} className="flex-1 truncate text-left font-medium">
                         {t.title}
                       </button>
                     )}
@@ -751,6 +807,15 @@ export function AssistantChatPanel(props: Props) {
           </div>
         </aside>
         <section className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm sm:h-full">
+          <VoiceConversationOverlay
+            open={Boolean(props.enableVoice) && voice.active}
+            phase={voice.phase}
+            statusText={voice.statusText}
+            error={voice.error}
+            level={voice.level}
+            onExit={voice.exitVoice}
+            onRetry={voice.retryListening}
+          />
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/90 px-3 py-2 sm:hidden">
             <div className="min-w-0">
               <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Active thread</div>
@@ -800,7 +865,7 @@ export function AssistantChatPanel(props: Props) {
                   {m.role === "assistant" && (m.actions?.length ?? 0) > 0 ? (
                     <div className="mt-2">
                       {m.actions
-                        ?.filter((a) => a.type !== "open_route_picker")
+                        ?.filter((a) => a.type !== "open_route_picker" && a.type !== "voice_control")
                         .map((a, idx) =>
                           !shouldShowQuoteAction(m, a) ? null : (
                             <div key={`${a.type}-${idx}`} className="space-y-2">
@@ -812,23 +877,6 @@ export function AssistantChatPanel(props: Props) {
                                   <p>
                                     Starting <strong>quote orchestration</strong>…
                                   </p>
-                                </div>
-                              ) : props.accent === "teal" &&
-                                a.type === "open_quote_orchestration" &&
-                                orchestrationAutoRedirect?.messageId === m.id ? (
-                                <div className="rounded-md border border-teal-200 bg-teal-50 px-3 py-2 text-xs text-slate-800">
-                                  <p>
-                                    Starting <strong>quote orchestration</strong> in{" "}
-                                    <strong>{orchestrationAutoRedirect.secondsLeft}</strong>s…
-                                  </p>
-                                  <button
-                                    type="button"
-                                    className="mt-1.5 text-xs font-medium text-teal-800 underline"
-                                    onClick={() => skipOrchestrationAutoRedirect(a, m.id)}
-                                    disabled={orchestrationLaunching}
-                                  >
-                                    Start now (skip countdown)
-                                  </button>
                                 </div>
                               ) : (
                                 <button
@@ -860,14 +908,17 @@ export function AssistantChatPanel(props: Props) {
             </button>
           ) : null}
           <form onSubmit={onSend} className="border-t border-slate-200 p-3">
-            {showSuggestionChips && (
+            {suggestionChips.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
                 {suggestionChips.map((chip) => (
                   <button
                     key={chip}
                     type="button"
-                    onClick={() => setInput(chip)}
-                    className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700 hover:bg-slate-100"
+                    disabled={loading}
+                    onClick={() => {
+                      void sendText(chip);
+                    }}
+                    className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700 hover:bg-slate-100 disabled:opacity-60"
                   >
                     {chip}
                   </button>
@@ -879,11 +930,40 @@ export function AssistantChatPanel(props: Props) {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Ask a question..."
-                className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-400"
+                disabled={voice.active}
+                className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-400 disabled:bg-slate-50"
               />
+              {props.enableVoice ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void (async () => {
+                      // Shipper voice: always start a fresh quote-advisor session on this thread
+                      // so opening an old chat does not resume prior pickup/delivery confirmation.
+                      if (activeThreadId) {
+                        try {
+                          await customerApi.startShipperVoiceSession(activeThreadId);
+                        } catch (e) {
+                          toast.error(getAxiosErrorMessage(e, "Could not start a fresh voice session."));
+                          return;
+                        }
+                      }
+                      await voice.startVoice();
+                    })();
+                  }}
+                  disabled={loading || voice.active}
+                  className="rounded-md border border-teal-600 bg-teal-50 px-3 py-2 text-teal-800 hover:bg-teal-100 focus:ring-2 focus:ring-teal-500 disabled:opacity-60"
+                  title="Talk with logistics advisor"
+                  aria-label="Start voice conversation"
+                >
+                  <svg viewBox="0 0 24 24" className="h-5 w-5 fill-current" aria-hidden="true">
+                    <path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z" />
+                  </svg>
+                </button>
+              ) : null}
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || voice.active}
                 className={`rounded-md px-4 py-2 text-sm font-medium text-white focus:ring-2 disabled:opacity-60 ${accentBtn}`}
               >
                 {loading ? "Sending..." : "Send"}

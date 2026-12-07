@@ -1,4 +1,4 @@
-import { api } from "@/api/http";
+import { api, authFetch } from "@/api/http";
 import { getApiBaseUrl } from "@/lib/apiBaseUrl";
 import type {
   ChatMessage,
@@ -14,7 +14,6 @@ import type {
   AiQuoteAssistantSessionResult,
   AiBidEvaluation,
   BidsComparisonResult,
-  AiFaqResponse,
   AssistantThread,
   AssistantMessage,
   QuoteOrchestrationRun,
@@ -296,11 +295,6 @@ export async function getPendingBidsComparison(quoteId: string): Promise<BidsCom
   return data;
 }
 
-export async function askCustomerFaq(question: string): Promise<AiFaqResponse> {
-  const { data } = await api.post<AiFaqResponse>("/api/v1/customer/ai/faq", { question });
-  return data;
-}
-
 export async function getCustomerShipmentTracking(shipmentId: string): Promise<ShipmentTrackingSnapshot> {
   const { data } = await api.get<ShipmentTrackingSnapshot>(`/api/v1/customer/shipments/${shipmentId}/tracking`);
   return data;
@@ -336,6 +330,17 @@ export async function startQuoteOrchestrationRun(body: {
   rawMessage: string;
 }): Promise<QuoteOrchestrationRun> {
   const { data } = await api.post<QuoteOrchestrationRun>("/api/v1/customer/ai/quote-orchestration/runs", body);
+  return data;
+}
+
+/** Shipper voice mode: create the quote fully server-side from confirmed advisor details. */
+export async function autoCompleteQuoteOrchestration(
+  threadId: string
+): Promise<{ quoteId: string | null; message: string }> {
+  const { data } = await api.post<{ quoteId: string | null; message: string }>(
+    "/api/v1/customer/ai/quote-orchestration/auto",
+    { threadId }
+  );
   return data;
 }
 
@@ -394,30 +399,50 @@ export async function appendCustomerAssistantNote(threadId: string, message: str
   return data;
 }
 
-export async function sendCustomerAssistantMessage(threadId: string, message: string): Promise<{
+/** Shipper voice: clear quote-wizard state so each mic session starts fresh (chat history kept). */
+export async function startShipperVoiceSession(threadId: string): Promise<void> {
+  await api.post(`/api/v1/customer/ai/assistant/threads/${threadId}/voice-session`);
+}
+
+export async function sendCustomerAssistantMessage(
+  threadId: string,
+  message: string,
+  voiceMode?: boolean
+): Promise<{
   userMessage: AssistantMessage;
   assistantMessage: AssistantMessage;
 }> {
-  const { data } = await api.post(`/api/v1/customer/ai/assistant/threads/${threadId}/messages`, { message });
+  const { data } = await api.post(`/api/v1/customer/ai/assistant/threads/${threadId}/messages`, {
+    message,
+    ...(voiceMode ? { voiceMode: true } : {}),
+  });
   return data;
 }
 
 export async function streamCustomerAssistantMessage(
   threadId: string,
   message: string,
-  onToken: (token: string) => void
+  onToken: (token: string) => void,
+  voiceMode?: boolean
 ): Promise<{ userMessage: AssistantMessage; assistantMessage: AssistantMessage }> {
   const base = getApiBaseUrl();
-  const access = sessionStorage.getItem("fs_at");
-  const resp = await fetch(`${base}/api/v1/customer/ai/assistant/threads/${threadId}/messages/stream`, {
+  const resp = await authFetch(`${base}/api/v1/customer/ai/assistant/threads/${threadId}/messages/stream`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(access ? { Authorization: `Bearer ${access}` } : {}),
     },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(voiceMode ? { message, voiceMode: true } : { message }),
   });
-  if (!resp.ok || !resp.body) throw new Error(`Stream failed (${resp.status})`);
+  if (!resp.ok || !resp.body) {
+    let messageText = `Stream failed (${resp.status})`;
+    try {
+      const err = (await resp.json()) as { message?: string };
+      if (err.message) messageText = err.message;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(messageText);
+  }
   const reader = resp.body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
@@ -440,6 +465,57 @@ export async function streamCustomerAssistantMessage(
   }
   if (!donePayload) throw new Error("Stream ended without final payload");
   return donePayload;
+}
+
+/** Shipper voice: speech → text (Whisper). Prefer addressHint during quote address steps. */
+export async function transcribeShipperVoice(
+  audioBlob: Blob,
+  options?: { addressHint?: boolean }
+): Promise<{ text: string }> {
+  const form = new FormData();
+  const ext = audioBlob.type.includes("mp4") ? "mp4" : audioBlob.type.includes("ogg") ? "ogg" : "webm";
+  form.append("audio", audioBlob, `speech.${ext}`);
+  if (options?.addressHint) form.append("addressHint", "true");
+  const base = getApiBaseUrl();
+  const resp = await authFetch(`${base}/api/v1/customer/ai/assistant/voice/transcribe`, {
+    method: "POST",
+    body: form,
+  });
+  if (!resp.ok) {
+    let message = `Transcription failed (${resp.status})`;
+    try {
+      const err = (await resp.json()) as { message?: string };
+      if (err.message) message = err.message;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(message);
+  }
+  return (await resp.json()) as { text: string };
+}
+
+/** Shipper voice: text → spoken audio (OpenAI TTS). Returns an object URL; caller must revoke it. */
+export async function synthesizeShipperSpeech(text: string): Promise<string> {
+  const base = getApiBaseUrl();
+  const resp = await authFetch(`${base}/api/v1/customer/ai/assistant/voice/speak`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ text }),
+  });
+  if (!resp.ok) {
+    let message = `Speech failed (${resp.status})`;
+    try {
+      const err = (await resp.json()) as { message?: string };
+      if (err.message) message = err.message;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(message);
+  }
+  const blob = await resp.blob();
+  return URL.createObjectURL(blob);
 }
 
 export async function listCustomerQuoteInvoices(quoteId: string): Promise<{ items: InvoiceSummary[] }> {

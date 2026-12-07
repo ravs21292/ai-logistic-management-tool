@@ -65,6 +65,7 @@ r.get("/notifications", adminNotificationController.getNotifications);
 r.post("/shipments", recordsController.postShipment);
 r.get("/shipments/:shipmentId/tracking", shipmentTrackingController.getShipmentTracking);
 r.post("/ai/knowledge/pdf", upload.single("file"), assistantKnowledgeController.postPdfKnowledgeUpload);
+r.post("/ai/knowledge/faqs", assistantKnowledgeController.postFaqKnowledge);
 r.get("/ai/knowledge/sources", assistantKnowledgeController.getKnowledgeSources);
 r.delete("/ai/knowledge/sources/:sourceKey", assistantKnowledgeController.deleteKnowledgeSource);
 r.post("/ai/knowledge/clear", assistantKnowledgeController.postClearKnowledgeLibrary);

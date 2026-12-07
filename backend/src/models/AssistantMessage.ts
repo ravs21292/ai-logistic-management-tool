@@ -16,6 +16,8 @@ export interface IAssistantMessage extends Document {
   role: AssistantMessageRole;
   body: string;
   citations: IAssistantCitation[];
+  /** Clickable follow-up questions when the advisor has no grounded answer. */
+  suggestions?: string[];
   actions?: Array<{
     type: "open_route_picker" | "open_quote_form" | "open_quote_orchestration";
     label: string;
@@ -72,6 +74,7 @@ const assistantMessageSchema = new Schema<IAssistantMessage>(
     role: { type: String, required: true, enum: ["user", "assistant", "system"], index: true },
     body: { type: String, required: true, trim: true, maxlength: 30_000 },
     citations: { type: [assistantCitationSchema], default: [] },
+    suggestions: { type: [String], default: [] },
     actions: { type: [assistantActionSchema], default: [] },
     tokenCount: { type: Number, min: 0, default: null },
   },

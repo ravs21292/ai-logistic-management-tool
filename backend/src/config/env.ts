@@ -97,6 +97,16 @@ const envSchema = z.object({
   OPENAI_EMBEDDING_MODEL: z.string().trim().min(1).default("text-embedding-3-small"),
   /** Timeout used when calling OpenAI API. */
   OPENAI_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+  /** Whisper model for shipper voice STT. */
+  OPENAI_WHISPER_MODEL: z.string().trim().min(1).default("whisper-1"),
+  /** TTS model for shipper voice replies (tts-1-hd sounds more natural). */
+  OPENAI_TTS_MODEL: z.string().trim().min(1).default("tts-1-hd"),
+  /** OpenAI TTS voice — shimmer is a warm, professional female conversational voice. */
+  OPENAI_TTS_VOICE: z.string().trim().min(1).default("shimmer"),
+  /** Longer timeout for STT/TTS audio calls. */
+  OPENAI_VOICE_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+  /** Max uploaded voice clip size (bytes). */
+  VOICE_UPLOAD_MAX_BYTES: z.coerce.number().int().positive().default(8_000_000),
   /** Max concurrent OpenAI calls for FAQ assistant in one backend instance. */
   FAQ_OPENAI_MAX_CONCURRENT: z.coerce.number().int().positive().default(8),
   /** Per-user FAQ / LLM assistant rate limit window in ms. */

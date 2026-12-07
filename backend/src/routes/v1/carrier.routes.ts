@@ -11,7 +11,6 @@ import * as portalController from "../../controllers/carrier/portal.controller.j
 import * as notificationController from "../../controllers/carrier/notification.controller.js";
 import * as shipmentTrackingController from "../../controllers/shipmentTracking.controller.js";
 import * as fuelStationsController from "../../controllers/carrier/fuelStations.controller.js";
-import * as faqController from "../../controllers/carrier/faq.controller.js";
 import * as assistantController from "../../controllers/carrier/assistant.controller.js";
 
 const r = Router();
@@ -44,7 +43,6 @@ r.post("/shipments/:shipmentId/skip-rate-shipper", portalController.postShipment
 
 r.get("/shipments/:shipmentId/tracking", shipmentTrackingController.getShipmentTracking);
 r.get("/shipments/:shipmentId/fuel-stations", fuelStationsController.getFuelStationsForShipment);
-r.post("/ai/faq", faqAssistantLimiter, faqController.postFaqAsk);
 r.get("/ai/assistant/threads", assistantReadLimiter, assistantController.getThreads);
 r.post("/ai/assistant/threads", faqAssistantLimiter, assistantController.postThread);
 r.delete("/ai/assistant/threads/:threadId", faqAssistantLimiter, assistantController.deleteThread);

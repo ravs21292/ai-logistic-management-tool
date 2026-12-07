@@ -314,39 +314,16 @@ export function CarrierQuoteDetailPage() {
                   ) : (
                     <p className="mt-1 text-xs text-slate-600">Enter an agreed price below to compare to this band.</p>
                   )}
-                  <p className="mt-1 text-xs text-slate-500">
-                    {pricingInsight.status === "model" ? (
-                      <>
-                        Model {pricingInsight.model_version} · dataset {pricingInsight.dataset_version}
-                        {pricingInsight.distance_km != null ? (
-                          <>
-                            {" · "}
-                            {pricingInsight.distance_km.toFixed(1)} km
-                            {pricingInsight.distance_source === "road_routing"
-                              ? " (planned driving route, same basis as shipper map)"
-                              : pricingInsight.distance_source === "haversine"
-                                ? " (straight-line — enable Mapbox for driving distance)"
-                                : ""}
-                          </>
-                        ) : null}
-                      </>
-                    ) : (
-                      <>
-                        From approved deal prices on this lane in your database
-                        {pricingInsight.distance_km != null ? (
-                          <>
-                            {" · "}
-                            {pricingInsight.distance_km.toFixed(1)} km
-                            {pricingInsight.distance_source === "road_routing"
-                              ? " (planned driving route)"
-                              : pricingInsight.distance_source === "haversine"
-                                ? " (straight-line)"
-                                : ""}
-                          </>
-                        ) : null}
-                      </>
-                    )}
-                  </p>
+                  {pricingInsight.distance_km != null ? (
+                    <p className="mt-1 text-xs text-slate-500">
+                      {pricingInsight.distance_km.toFixed(1)} km
+                      {pricingInsight.distance_source === "road_routing"
+                        ? " (planned driving route)"
+                        : pricingInsight.distance_source === "haversine"
+                          ? " (straight-line)"
+                          : ""}
+                    </p>
+                  ) : null}
                 </div>
               ) : pricingInsight?.status === "unavailable" ? (
                 <div className="mt-4 rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">

@@ -494,19 +494,6 @@ export interface AiBidEvaluation {
   carrierRating?: { average: number; count: number } | null;
 }
 
-export interface AiFaqCitation {
-  id: string;
-  title: string;
-  audience: "carrier" | "customer" | "shared";
-  score: number;
-}
-
-export interface AiFaqResponse {
-  answer: string;
-  citations: AiFaqCitation[];
-  usedModel: boolean;
-}
-
 export interface AssistantThread {
   id: string;
   title: string;
@@ -519,13 +506,20 @@ export interface AssistantMessage {
   role: "user" | "assistant" | "system";
   body: string;
   citations: Array<{ sourceId: string; title: string; score: number }>;
+  suggestions?: string[];
   actions?: Array<{
-    type: "open_route_picker" | "open_quote_form" | "open_quote_orchestration";
+    type: "open_route_picker" | "open_quote_form" | "open_quote_orchestration" | "voice_control";
     label: string;
     payload?: {
       source: "advisor";
       threadId: string;
       rawMessage?: string;
+      /** Voice mode: create quote fully server-side (no orchestration UI). */
+      autoCreate?: boolean;
+      /** Voice: stay silent and keep listening. */
+      silent?: boolean;
+      readyPrompt?: string;
+      extendedSilenceMs?: number;
       prefill?: {
         pickup: { lat: number; lng: number };
         delivery: { lat: number; lng: number };
@@ -630,6 +624,7 @@ export interface InvoiceSummary {
 export interface AdminKnowledgeSource {
   sourceKey: string;
   sourceType: string;
+  documentKind: "privacy" | "terms" | "faq" | null;
   audience: "shared" | "customer" | "carrier";
   chunks: number;
   title: string;

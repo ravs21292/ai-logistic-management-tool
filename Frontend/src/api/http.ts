@@ -90,3 +90,29 @@ api.interceptors.response.use(
     return api(original);
   }
 );
+
+/**
+ * fetch() with the same Bearer + 401 refresh behavior as axios `api`.
+ * Used by streaming / multipart voice endpoints that cannot use axios easily.
+ */
+export async function authFetch(input: string, init: RequestInit = {}, retried = false): Promise<Response> {
+  const headers = new Headers(init.headers);
+  const access = getAccess();
+  if (access && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${access}`);
+  }
+  const resp = await fetch(input, { ...init, headers });
+  if (resp.status !== 401 || retried) return resp;
+
+  if (!refreshPromise) {
+    refreshPromise = refreshAccessToken().finally(() => {
+      refreshPromise = null;
+    });
+  }
+  const newAccess = await refreshPromise;
+  if (!newAccess) return resp;
+
+  const retryHeaders = new Headers(init.headers);
+  retryHeaders.set("Authorization", `Bearer ${newAccess}`);
+  return authFetch(input, { ...init, headers: retryHeaders }, true);
+}

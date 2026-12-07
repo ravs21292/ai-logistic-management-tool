@@ -39,6 +39,14 @@ export const postAssistantNote = asyncHandler(async (req: Request, res: Response
   res.status(StatusCodes.CREATED).json(row);
 });
 
+/** Shipper voice: clear in-progress quote wizard so each mic session starts fresh. */
+export const postVoiceSessionStart = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.userId) throw ApiError.unauthorized();
+  const { threadId } = assistantThreadParamsSchema.parse(req.params);
+  await assistantService.resetShipperVoiceAdvisorSession(req.userId, threadId);
+  res.status(StatusCodes.OK).json({ ok: true });
+});
+
 export const deleteThread = asyncHandler(async (req: Request, res: Response) => {
   if (!req.userId) throw ApiError.unauthorized();
   const { threadId } = assistantThreadParamsSchema.parse(req.params);
@@ -58,7 +66,9 @@ export const postMessage = asyncHandler(async (req: Request, res: Response) => {
   if (!req.userId) throw ApiError.unauthorized();
   const { threadId } = assistantThreadParamsSchema.parse(req.params);
   const body = assistantSendMessageSchema.parse(req.body);
-  const row = await assistantService.sendMessage(req.userId, "customer", threadId, body.message);
+  const row = await assistantService.sendMessage(req.userId, "customer", threadId, body.message, {
+    voiceMode: body.voiceMode,
+  });
   res.status(StatusCodes.CREATED).json(row);
 });
 
@@ -72,9 +82,16 @@ export const postMessageStream = asyncHandler(async (req: Request, res: Response
   res.setHeader("Connection", "keep-alive");
   res.flushHeaders?.();
 
-  const out = await assistantService.streamMessage(req.userId, "customer", threadId, body.message, (token) => {
-    res.write(`event: token\ndata: ${JSON.stringify({ token })}\n\n`);
-  });
+  const out = await assistantService.streamMessage(
+    req.userId,
+    "customer",
+    threadId,
+    body.message,
+    (token) => {
+      res.write(`event: token\ndata: ${JSON.stringify({ token })}\n\n`);
+    },
+    { voiceMode: body.voiceMode }
+  );
   res.write(`event: done\ndata: ${JSON.stringify(out)}\n\n`);
   res.end();
 });

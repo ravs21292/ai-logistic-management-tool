@@ -22,7 +22,13 @@ export function AdminKnowledgePage() {
   const [title, setTitle] = useState("");
   const [sourceKey, setSourceKey] = useState("");
   const [audience, setAudience] = useState<"shared" | "customer" | "carrier">("shared");
+  const [documentKind, setDocumentKind] = useState<"privacy" | "terms">("privacy");
   const [replaceExisting, setReplaceExisting] = useState(true);
+  const [faqQuestion, setFaqQuestion] = useState("");
+  const [faqAnswer, setFaqAnswer] = useState("");
+  const [faqAudience, setFaqAudience] = useState<"shared" | "customer" | "carrier">("shared");
+  const [faqSourceKey, setFaqSourceKey] = useState("");
+  const [savingFaq, setSavingFaq] = useState(false);
   const [clearing, setClearing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -58,6 +64,7 @@ export function AdminKnowledgePage() {
       if (title.trim()) form.append("title", title.trim());
       if (sourceKey.trim()) form.append("sourceKey", sourceKey.trim());
       form.append("audience", audience);
+      form.append("documentKind", documentKind);
       form.append("replaceExisting", replaceExisting ? "true" : "false");
       const out = await adminApi.uploadKnowledgePdf(form);
       setNotice(
@@ -69,6 +76,7 @@ export function AdminKnowledgePage() {
       setTitle("");
       setSourceKey("");
       setAudience("shared");
+      setDocumentKind("privacy");
       setReplaceExisting(true);
       if (fileInputRef.current) fileInputRef.current.value = "";
       if (shouldReloadCurrentPage) {
@@ -115,12 +123,39 @@ export function AdminKnowledgePage() {
     });
   };
 
-  const clearLibrary = async (includeSeed: boolean) => {
+  const saveFaq = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingFaq(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const out = await adminApi.saveKnowledgeFaq({
+        question: faqQuestion.trim(),
+        answer: faqAnswer.trim(),
+        audience: faqAudience,
+        sourceKey: faqSourceKey.trim() || undefined,
+      });
+      setNotice(`Saved FAQ "${out.sourceKey}".`);
+      setFaqQuestion("");
+      setFaqAnswer("");
+      setFaqSourceKey("");
+      setFaqAudience("shared");
+      const shouldReloadCurrentPage = page === 1;
+      setPage(1);
+      if (shouldReloadCurrentPage) await load();
+    } catch (err) {
+      setError(getAxiosErrorMessage(err, "Failed to save FAQ"));
+    } finally {
+      setSavingFaq(false);
+    }
+  };
+
+  const clearLibrary = async () => {
     setClearing(true);
     setError(null);
     setNotice(null);
     try {
-      const out = await adminApi.clearKnowledgeLibrary(includeSeed);
+      const out = await adminApi.clearKnowledgeLibrary();
       setNotice(`${out.message} Deleted ${out.deleted} chunks.`);
       const shouldReloadCurrentPage = page === 1;
       setPage(1);
@@ -134,18 +169,14 @@ export function AdminKnowledgePage() {
     }
   };
 
-  const confirmClearLibrary = (includeSeed: boolean) => {
-    const title = includeSeed ? "Clear complete knowledge library?" : "Clear custom knowledge library?";
-    const description = includeSeed
-      ? "This will permanently delete all custom and seeded chunks. This action cannot be undone."
-      : "This will permanently delete all custom uploaded chunks. Seeded FAQ remains available.";
-    toast.message(title, {
-      description,
+  const confirmClearLibrary = () => {
+    toast.message("Clear the knowledge library?", {
+      description: "This permanently deletes every privacy, terms, and FAQ chunk. This cannot be undone.",
       style: { borderColor: "#4338ca", background: "#eef2ff", color: "#0f172a" },
       action: {
-        label: includeSeed ? "Delete all" : "Clear custom",
+        label: "Delete all",
         onClick: () => {
-          void clearLibrary(includeSeed);
+          void clearLibrary();
         },
       },
       cancel: {
@@ -162,7 +193,9 @@ export function AdminKnowledgePage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-semibold text-slate-900">Knowledge library</h1>
-        <p className="text-slate-600">Upload policy documents, replace outdated content, and maintain active knowledge sources.</p>
+        <p className="text-slate-600">
+          Upload privacy policy and terms, save FAQs, and delete chunks. Re-uploading the same source updates only the text that changed.
+        </p>
       </div>
 
       <form onSubmit={onUpload} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -183,16 +216,24 @@ export function AdminKnowledgePage() {
           <input
             value={sourceKey}
             onChange={(e) => setSourceKey(e.target.value)}
-            placeholder="Optional stable source key (e.g. policy-pricing-v1)"
+            placeholder="Optional source key. Leave blank to use doc:kind:audience so a later upload replaces that document."
             className="rounded-md border border-slate-300 px-3 py-2 text-sm"
           />
+          <select
+            value={documentKind}
+            onChange={(e) => setDocumentKind(e.target.value as "privacy" | "terms")}
+            className="rounded-md border border-slate-300 px-3 py-2 text-sm"
+          >
+            <option value="privacy">Privacy policy</option>
+            <option value="terms">Terms and conditions</option>
+          </select>
           <select
             value={audience}
             onChange={(e) => setAudience(e.target.value as "shared" | "customer" | "carrier")}
             className="rounded-md border border-slate-300 px-3 py-2 text-sm"
           >
             <option value="shared">Shared</option>
-            <option value="customer">Customer</option>
+            <option value="customer">Shipper</option>
             <option value="carrier">Carrier</option>
           </select>
         </div>
@@ -209,22 +250,58 @@ export function AdminKnowledgePage() {
         </button>
       </form>
 
+      <form onSubmit={saveFaq} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <h2 className="text-sm font-semibold text-slate-900">FAQ</h2>
+        <input
+          value={faqQuestion}
+          onChange={(e) => setFaqQuestion(e.target.value)}
+          placeholder="Question"
+          required
+          minLength={3}
+          className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+        />
+        <textarea
+          value={faqAnswer}
+          onChange={(e) => setFaqAnswer(e.target.value)}
+          placeholder="Answer"
+          required
+          rows={4}
+          className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+        />
+        <div className="grid gap-3 md:grid-cols-2">
+          <input
+            value={faqSourceKey}
+            onChange={(e) => setFaqSourceKey(e.target.value)}
+            placeholder="Source key to update an existing FAQ. Leave blank to add a new one."
+            className="rounded-md border border-slate-300 px-3 py-2 text-sm"
+          />
+          <select
+            value={faqAudience}
+            onChange={(e) => setFaqAudience(e.target.value as "shared" | "customer" | "carrier")}
+            className="rounded-md border border-slate-300 px-3 py-2 text-sm"
+          >
+            <option value="shared">Shared</option>
+            <option value="customer">Shipper</option>
+            <option value="carrier">Carrier</option>
+          </select>
+        </div>
+        <button
+          type="submit"
+          disabled={savingFaq}
+          className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+        >
+          {savingFaq ? "Saving..." : "Save FAQ"}
+        </button>
+      </form>
+
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <button
           type="button"
           disabled={clearing}
-          onClick={() => confirmClearLibrary(false)}
-          className="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-        >
-          Clear custom library
-        </button>
-        <button
-          type="button"
-          disabled={clearing}
-          onClick={() => confirmClearLibrary(true)}
+          onClick={confirmClearLibrary}
           className="rounded-md border border-red-300 px-3 py-2 text-sm text-red-700 hover:bg-red-50 disabled:opacity-60"
         >
-          Clear all (including seeded)
+          Clear knowledge library
         </button>
       </div>
 
@@ -236,6 +313,7 @@ export function AdminKnowledgePage() {
           <thead className="border-b border-slate-200 bg-slate-50">
             <tr>
               <th className="px-4 py-3 font-medium text-slate-700">Source key</th>
+              <th className="px-4 py-3 font-medium text-slate-700">Kind</th>
               <th className="px-4 py-3 font-medium text-slate-700">Audience</th>
               <th className="px-4 py-3 font-medium text-slate-700">Chunks</th>
               <th className="px-4 py-3 font-medium text-slate-700">Updated</th>
@@ -244,9 +322,9 @@ export function AdminKnowledgePage() {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-500">Loading...</td></tr>
+              <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">Loading...</td></tr>
             ) : (data?.items.length ?? 0) === 0 ? (
-              <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-500">No custom knowledge sources yet.</td></tr>
+              <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">No knowledge sources yet.</td></tr>
             ) : (
               (data?.items ?? []).map((row) => (
                 <tr key={row.sourceKey} className="border-b border-slate-100">
@@ -254,6 +332,7 @@ export function AdminKnowledgePage() {
                     <div className="font-medium text-slate-900">{row.sourceKey}</div>
                     <div className="text-xs text-slate-500">{row.title}</div>
                   </td>
+                  <td className="px-4 py-3 capitalize text-slate-700">{row.documentKind ?? "—"}</td>
                   <td className="px-4 py-3 capitalize text-slate-700">{row.audience}</td>
                   <td className="px-4 py-3 text-slate-700">{row.chunks}</td>
                   <td className="px-4 py-3 text-slate-600">{new Date(row.updatedAt).toLocaleString()}</td>

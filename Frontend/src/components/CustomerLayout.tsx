@@ -1,4 +1,4 @@
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import clsx from "clsx";
 import { PortalLayout } from "@/components/PortalLayout";
 import { aiGlowTeal } from "@/lib/uiClasses";
@@ -13,6 +13,7 @@ const advisorNavCls = ({ isActive }: { isActive: boolean }) =>
   clsx(navCls({ isActive }), aiGlowTeal);
 
 export function CustomerLayout() {
+  const location = useLocation();
   return (
     <PortalLayout
       portalLabel="Shipper portal"
@@ -25,7 +26,15 @@ export function CustomerLayout() {
           <NavLink to="/shipper" className={navCls} end>
             Dashboard
           </NavLink>
-          <NavLink to="/shipper/quotes" className={navCls}>
+          <NavLink
+            to="/shipper/quotes"
+            end
+            className={({ isActive }) =>
+              navCls({
+                isActive: isActive || /^\/shipper\/quotes\/[^/]+$/.test(location.pathname),
+              })
+            }
+          >
             My quotes
           </NavLink>
           <NavLink to="/shipper/quotes/new" className={navCls}>

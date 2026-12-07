@@ -7,24 +7,14 @@ function cleanAssistantText(body: string): string {
   return body.replace(/\*\*/g, "");
 }
 
-function isOutOfScopeReply(body: string): boolean {
-  const t = body.toLowerCase();
-  return t.includes("i can help only with freight and logistics topics in this platform");
-}
-
 export function CustomerFaqPage() {
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const suggestionChips = [
-    "How do I create a better quote request?",
-    "How should I evaluate a carrier deal request?",
-    "What data improves price guidance accuracy?",
-  ];
   const lastAssistantMessage = [...messages].reverse().find((m) => m.role === "assistant");
-  const showSuggestionChips = Boolean(lastAssistantMessage && isOutOfScopeReply(lastAssistantMessage.body));
+  const suggestionChips = lastAssistantMessage?.suggestions ?? [];
 
   useEffect(() => {
     const saved = sessionStorage.getItem("customer_faq_thread_id");
@@ -39,9 +29,8 @@ export function CustomerFaqPage() {
     return created.id;
   }
 
-  const submit = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault();
-    const q = question.trim();
+  const ask = async (raw: string): Promise<void> => {
+    const q = raw.trim();
     if (q.length < 3) {
       setError("Please enter at least 3 characters.");
       return;
@@ -108,15 +97,24 @@ export function CustomerFaqPage() {
             ))
           )}
         </div>
-        <form onSubmit={submit} className="border-t border-slate-200 p-3">
-          {showSuggestionChips && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void ask(question);
+          }}
+          className="border-t border-slate-200 p-3"
+        >
+          {suggestionChips.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-2">
               {suggestionChips.map((chip) => (
                 <button
                   key={chip}
                   type="button"
-                  onClick={() => setQuestion(chip)}
-                  className="rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs text-teal-800 hover:bg-teal-100"
+                  disabled={loading}
+                  onClick={() => {
+                    void ask(chip);
+                  }}
+                  className="rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs text-teal-800 hover:bg-teal-100 disabled:opacity-60"
                 >
                   {chip}
                 </button>

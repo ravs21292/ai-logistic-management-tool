@@ -214,11 +214,18 @@ export async function deleteKnowledgeSource(sourceKey: string): Promise<{ delete
   return data;
 }
 
-export async function clearKnowledgeLibrary(includeSeed = false): Promise<{ message: string; deleted: number; includeSeed: boolean }> {
-  const { data } = await api.post<{ message: string; deleted: number; includeSeed: boolean }>(
-    "/api/v1/admin/ai/knowledge/clear",
-    { includeSeed }
-  );
+export async function saveKnowledgeFaq(body: {
+  question: string;
+  answer: string;
+  audience: "shared" | "customer" | "carrier";
+  sourceKey?: string;
+}): Promise<{ message: string; sourceKey: string; insertedChunks: number; reusedChunks: number; removedChunks: number }> {
+  const { data } = await api.post("/api/v1/admin/ai/knowledge/faqs", body);
+  return data;
+}
+
+export async function clearKnowledgeLibrary(): Promise<{ message: string; deleted: number }> {
+  const { data } = await api.post<{ message: string; deleted: number }>("/api/v1/admin/ai/knowledge/clear", {});
   return data;
 }
 

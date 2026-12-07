@@ -10,6 +10,8 @@ export const assistantThreadParamsSchema = z.object({
 
 export const assistantSendMessageSchema = z.object({
   message: z.string().trim().min(1).max(4000),
+  /** Shipper voice mode: advisor drives quote creation fully hands-free (no UI buttons/screens). */
+  voiceMode: z.boolean().optional(),
 });
 
 /** Shipper-only: append a deterministic assistant line (e.g. quote created) without running the model. */

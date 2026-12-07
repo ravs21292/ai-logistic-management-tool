@@ -1,11 +1,10 @@
-import { api } from "@/api/http";
+import { api, authFetch } from "@/api/http";
 import { getApiBaseUrl } from "@/lib/apiBaseUrl";
 import type {
   CarrierPricingInsight,
   CarrierShipment,
   ChatMessage,
   CustomerQuote,
-  AiFaqResponse,
   AssistantThread,
   AssistantMessage,
   NotificationListResponse,
@@ -169,11 +168,6 @@ export async function markAllCarrierNotificationsRead() {
   await api.post("/api/v1/carrier/notifications/read-all");
 }
 
-export async function askCarrierFaq(question: string): Promise<AiFaqResponse> {
-  const { data } = await api.post<AiFaqResponse>("/api/v1/carrier/ai/faq", { question });
-  return data;
-}
-
 export async function listCarrierAssistantThreads(): Promise<{ items: AssistantThread[] }> {
   const { data } = await api.get<{ items: AssistantThread[] }>("/api/v1/carrier/ai/assistant/threads");
   return data;
@@ -209,19 +203,27 @@ export async function sendCarrierAssistantMessage(threadId: string, message: str
 export async function streamCarrierAssistantMessage(
   threadId: string,
   message: string,
-  onToken: (token: string) => void
+  onToken: (token: string) => void,
+  _voiceMode?: boolean
 ): Promise<{ userMessage: AssistantMessage; assistantMessage: AssistantMessage }> {
   const base = getApiBaseUrl();
-  const access = sessionStorage.getItem("fs_at");
-  const resp = await fetch(`${base}/api/v1/carrier/ai/assistant/threads/${threadId}/messages/stream`, {
+  const resp = await authFetch(`${base}/api/v1/carrier/ai/assistant/threads/${threadId}/messages/stream`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(access ? { Authorization: `Bearer ${access}` } : {}),
     },
     body: JSON.stringify({ message }),
   });
-  if (!resp.ok || !resp.body) throw new Error(`Stream failed (${resp.status})`);
+  if (!resp.ok || !resp.body) {
+    let messageText = `Stream failed (${resp.status})`;
+    try {
+      const err = (await resp.json()) as { message?: string };
+      if (err.message) messageText = err.message;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(messageText);
+  }
   const reader = resp.body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";

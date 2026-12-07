@@ -5,6 +5,7 @@ import { ApiError } from "../../utils/ApiError.js";
 import {
   quoteOrchestrationLaneSchema,
   quoteOrchestrationPlannerSchema,
+  quoteOrchestrationAutoSchema,
   quoteOrchestrationResumeSchema,
   quoteOrchestrationRunParamsSchema,
   quoteOrchestrationStartSchema,
@@ -44,6 +45,17 @@ export const postSubmitLane = asyncHandler(async (req: Request, res: Response) =
   const body = quoteOrchestrationLaneSchema.parse(req.body ?? {});
   const run = await orchestrationService.submitQuoteOrchestrationLane(req.customerProfileId, runId, body);
   res.status(StatusCodes.OK).json(run);
+});
+
+export const postAutoComplete = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.userId || !req.customerProfileId) throw ApiError.unauthorized();
+  const body = quoteOrchestrationAutoSchema.parse(req.body ?? {});
+  const out = await orchestrationService.autoCompleteQuoteOrchestration(
+    req.userId,
+    req.customerProfileId,
+    body.threadId
+  );
+  res.status(StatusCodes.OK).json(out);
 });
 
 export const postResumeRun = asyncHandler(async (req: Request, res: Response) => {

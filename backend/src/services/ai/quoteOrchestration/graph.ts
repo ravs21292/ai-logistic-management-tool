@@ -107,7 +107,9 @@ async function plannerNode(state: State): Promise<Partial<State>> {
   };
 }
 
-export async function geoPrepareNode(state: State): Promise<Partial<State>> {
+export async function geoPrepareNode(
+  state: Pick<QuoteOrchestrationGraphState, "rawUserMessage" | "draft">
+): Promise<Partial<State>> {
   const startedAt = new Date().toISOString();
   try {
     const { draft, outputSummary } = await runGeoAgentPrepare(state.rawUserMessage, state.draft);

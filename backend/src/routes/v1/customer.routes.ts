@@ -1,7 +1,9 @@
 import { Router } from "express";
+import multer from "multer";
 import { authenticate, requireRoles } from "../../middleware/authenticate.js";
 import { UserRole } from "../../types/roles.js";
 import { attachCustomerProfile } from "../../middleware/customerProfile.js";
+import { env } from "../../config/env.js";
 import {
   assistantReadLimiter,
   faqAssistantLimiter,
@@ -11,11 +13,15 @@ import * as portalController from "../../controllers/customer/portal.controller.
 import * as customerNotificationController from "../../controllers/customer/notification.controller.js";
 import * as shipmentTrackingController from "../../controllers/shipmentTracking.controller.js";
 import * as aiController from "../../controllers/customer/ai.controller.js";
-import * as faqController from "../../controllers/customer/faq.controller.js";
 import * as assistantController from "../../controllers/customer/assistant.controller.js";
 import * as quoteOrchestrationController from "../../controllers/customer/quoteOrchestration.controller.js";
+import * as voiceController from "../../controllers/customer/voice.controller.js";
 
 const r = Router();
+const voiceUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: env.VOICE_UPLOAD_MAX_BYTES },
+});
 
 r.use(authenticate);
 r.use(requireRoles(UserRole.CUSTOMER));
@@ -52,16 +58,28 @@ r.post("/ai/quote-assistant/session", aiController.postQuoteAssistantRun);
 r.post("/ai/quote-assistant/session/:sessionId/approve", aiController.postQuoteAssistantApprove);
 r.get("/ai/deal-requests/:requestId/evaluation", aiController.getDealRequestEvaluation);
 r.get("/ai/quotes/:quoteId/pending-bids-comparison", aiController.getPendingBidsComparison);
-r.post("/ai/faq", faqAssistantLimiter, faqController.postFaqAsk);
 r.get("/ai/assistant/threads", assistantReadLimiter, assistantController.getThreads);
 r.post("/ai/assistant/threads", faqAssistantLimiter, assistantController.postThread);
 r.delete("/ai/assistant/threads/:threadId", faqAssistantLimiter, assistantController.deleteThread);
 r.patch("/ai/assistant/threads/:threadId", faqAssistantLimiter, assistantController.patchThread);
 r.get("/ai/assistant/threads/:threadId/messages", assistantReadLimiter, assistantController.getMessages);
 r.post("/ai/assistant/threads/:threadId/assistant-note", assistantReadLimiter, assistantController.postAssistantNote);
+r.post(
+  "/ai/assistant/threads/:threadId/voice-session",
+  faqAssistantLimiter,
+  assistantController.postVoiceSessionStart
+);
 r.post("/ai/assistant/threads/:threadId/messages", faqAssistantLimiter, assistantController.postMessage);
 r.post("/ai/assistant/threads/:threadId/messages/stream", faqAssistantLimiter, assistantController.postMessageStream);
+r.post(
+  "/ai/assistant/voice/transcribe",
+  faqAssistantLimiter,
+  voiceUpload.single("audio"),
+  voiceController.postTranscribe
+);
+r.post("/ai/assistant/voice/speak", faqAssistantLimiter, voiceController.postSpeak);
 r.post("/ai/quote-orchestration/runs", faqAssistantLimiter, quoteOrchestrationController.postStartRun);
+r.post("/ai/quote-orchestration/auto", faqAssistantLimiter, quoteOrchestrationController.postAutoComplete);
 r.get("/ai/quote-orchestration/runs/:runId", orchestrationPollLimiter, quoteOrchestrationController.getRun);
 r.post("/ai/quote-orchestration/runs/:runId/planner", faqAssistantLimiter, quoteOrchestrationController.postSubmitPlanner);
 r.post("/ai/quote-orchestration/runs/:runId/lane", faqAssistantLimiter, quoteOrchestrationController.postSubmitLane);

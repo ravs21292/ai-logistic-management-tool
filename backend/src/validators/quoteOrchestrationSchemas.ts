@@ -9,6 +9,11 @@ export const quoteOrchestrationRunParamsSchema = z.object({
   runId: z.string().min(1),
 });
 
+/** Voice mode: finish a quote entirely server-side from confirmed advisor state. */
+export const quoteOrchestrationAutoSchema = z.object({
+  threadId: z.string().min(1),
+});
+
 export const quoteOrchestrationPlannerSchema = z.object({
   quoteType: z.enum(["normal", "urgent"]),
 });

@@ -5,6 +5,8 @@ export interface IKnowledgeChunk extends Document {
   sourceKey: string;
   sourceId: string;
   sourceType: "faq_seed" | "pdf" | "markdown" | "manual";
+  /** Admin library section. Missing on chunks created before this field existed. */
+  documentKind?: "privacy" | "terms" | "faq";
   audience: UserRoleType | "shared";
   title: string;
   text: string;
@@ -23,6 +25,7 @@ const knowledgeChunkSchema = new Schema<IKnowledgeChunk>(
     sourceKey: { type: String, required: true, trim: true, index: true },
     sourceId: { type: String, required: true, trim: true, index: true },
     sourceType: { type: String, required: true, enum: ["faq_seed", "pdf", "markdown", "manual"], index: true },
+    documentKind: { type: String, enum: ["privacy", "terms", "faq"], index: true },
     audience: { type: String, required: true, enum: [...Object.values(UserRole), "shared"], index: true },
     title: { type: String, required: true, trim: true, maxlength: 300 },
     text: { type: String, required: true, trim: true, maxlength: 12_000 },

@@ -19,7 +19,7 @@ function toIsoDate(s: string): string | undefined {
 function parseBaseLocation(baseLat?: string, baseLng?: string): { lat: number; lng: number } | undefined {
   const latTxt = (baseLat ?? "").trim();
   const lngTxt = (baseLng ?? "").trim();
-  if (!latTxt && !lngTxt) return undefined;
+  if (!latTxt || !lngTxt) return undefined;
   const lat = Number(latTxt);
   const lng = Number(lngTxt);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return undefined;
@@ -202,10 +202,7 @@ export function CarrierFormPage() {
   }
 
   if (!isEdit) {
-    const createLat = Number(createForm.watch("baseLat") ?? "");
-    const createLng = Number(createForm.watch("baseLng") ?? "");
-    const createMapPoint =
-      Number.isFinite(createLat) && Number.isFinite(createLng) ? { lat: createLat, lng: createLng } : null;
+    const createMapPoint = parseBaseLocation(createForm.watch("baseLat"), createForm.watch("baseLng")) ?? null;
     return (
       <div className="mx-auto max-w-3xl space-y-6">
         <div>
@@ -286,17 +283,20 @@ export function CarrierFormPage() {
                   <input type="number" step="any" className="input" placeholder="e.g. -79.3832" {...createForm.register("baseLng")} />
                 </Field>
               </div>
-              {createMapPoint ? (
-                <div className="mt-2">
-                  <QuoteRouteMapPicker
-                    pickup={createMapPoint}
-                    delivery={null}
-                    interactive={false}
-                    heightClass="h-[220px]"
-                    markerStyle="pin"
-                  />
-                </div>
-              ) : null}
+              <div className="mt-2">
+                <QuoteRouteMapPicker
+                  pickup={createMapPoint}
+                  delivery={null}
+                  interactive
+                  singlePoint
+                  heightClass="h-[220px]"
+                  markerStyle="pin"
+                  onPlace={(_pin, pt) => {
+                    createForm.setValue("baseLat", pt.lat.toFixed(6), { shouldDirty: true, shouldValidate: true });
+                    createForm.setValue("baseLng", pt.lng.toFixed(6), { shouldDirty: true, shouldValidate: true });
+                  }}
+                />
+              </div>
             </div>
             <Field label="Notes" err={createForm.formState.errors.notes?.message} className="sm:col-span-2">
               <textarea className="input min-h-[80px]" {...createForm.register("notes")} />
@@ -314,10 +314,7 @@ export function CarrierFormPage() {
       </div>
     );
   }
-  const updateLat = Number(updateForm.watch("baseLat") ?? "");
-  const updateLng = Number(updateForm.watch("baseLng") ?? "");
-  const updateMapPoint =
-    Number.isFinite(updateLat) && Number.isFinite(updateLng) ? { lat: updateLat, lng: updateLng } : null;
+  const updateMapPoint = parseBaseLocation(updateForm.watch("baseLat"), updateForm.watch("baseLng")) ?? null;
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -419,17 +416,20 @@ export function CarrierFormPage() {
                 <input type="number" step="any" className="input" placeholder="e.g. -79.3832" {...updateForm.register("baseLng")} />
               </Field>
             </div>
-            {updateMapPoint ? (
-              <div className="mt-2">
-                <QuoteRouteMapPicker
-                  pickup={updateMapPoint}
-                  delivery={null}
-                  interactive={false}
-                  heightClass="h-[220px]"
-                  markerStyle="pin"
-                />
-              </div>
-            ) : null}
+            <div className="mt-2">
+              <QuoteRouteMapPicker
+                pickup={updateMapPoint}
+                delivery={null}
+                interactive
+                singlePoint
+                heightClass="h-[220px]"
+                markerStyle="pin"
+                onPlace={(_pin, pt) => {
+                  updateForm.setValue("baseLat", pt.lat.toFixed(6), { shouldDirty: true, shouldValidate: true });
+                  updateForm.setValue("baseLng", pt.lng.toFixed(6), { shouldDirty: true, shouldValidate: true });
+                }}
+              />
+            </div>
           </div>
           <Field label="Notes" err={updateForm.formState.errors.notes?.message} className="sm:col-span-2">
             <textarea className="input min-h-[80px]" {...updateForm.register("notes")} />

@@ -5,11 +5,8 @@ import { connectDatabase } from "./config/database.js";
 import { attachSocketServer } from "./realtime/socketServer.js";
 import { closeRedisConnections } from "./config/redis.js";
 import { setNotificationIo } from "./realtime/notificationPush.js";
-import { ensureKnowledgeSeeded } from "./services/ai/assistantChat.service.js";
-
 async function main(): Promise<void> {
   await connectDatabase();
-  await ensureKnowledgeSeeded();
   const app = createApp();
   const httpServer = http.createServer(app);
   const io = await attachSocketServer(httpServer);

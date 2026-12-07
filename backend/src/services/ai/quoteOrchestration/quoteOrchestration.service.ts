@@ -288,8 +288,10 @@ export async function resumeQuoteOrchestration(
   userId: string,
   customerProfileId: string,
   runId: string,
-  body: ResumeBody
+  body: ResumeBody,
+  options?: { suppressNote?: boolean }
 ) {
+  const suppressNote = Boolean(options?.suppressNote);
   const run = await loadRunForCustomer(customerProfileId, runId);
   if (run.status !== "awaiting_human") {
     throw ApiError.conflict("This run is not waiting for human review.");
@@ -312,7 +314,7 @@ export async function resumeQuoteOrchestration(
         },
       }
     ).exec();
-    await appendCustomerAssistantNote(userId, String(run.threadId), message);
+    if (!suppressNote) await appendCustomerAssistantNote(userId, String(run.threadId), message);
     threadClearAdvisorState(String(run.threadId));
     const updated = await QuoteOrchestrationRun.findById(run._id).exec();
     return { run: serializeRun(updated!), quoteId: null, threadMessage: message };
@@ -379,11 +381,167 @@ export async function resumeQuoteOrchestration(
     }
   ).exec();
 
-  await appendCustomerAssistantNote(userId, String(run.threadId), successMsg);
+  if (!suppressNote) await appendCustomerAssistantNote(userId, String(run.threadId), successMsg);
   threadClearAdvisorState(String(run.threadId));
 
   const updated = await QuoteOrchestrationRun.findById(run._id).exec();
   return { run: serializeRun(updated!), quoteId: quote.id, threadMessage: successMsg };
+}
+
+/** Poll a run until it leaves the given "waiting" statuses (used by the voice auto-complete flow). */
+async function waitForRunStatusChange(
+  runObjectId: Types.ObjectId,
+  waitingStatuses: string[],
+  timeoutMs = 45_000
+): Promise<IQuoteOrchestrationRun> {
+  const startedAt = Date.now();
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    const run = await QuoteOrchestrationRun.findById(runObjectId).exec();
+    if (!run) throw ApiError.notFound("Quote orchestration run not found");
+    if (!waitingStatuses.includes(run.status)) return run;
+    if (Date.now() - startedAt > timeoutMs) {
+      throw ApiError.serviceUnavailable("Quote automation timed out. Please try again.");
+    }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+}
+
+/**
+ * Replies from this endpoint are read aloud, so internal diagnostics (pricing-engine hints,
+ * driver errors, stack messages) must never reach the caller. Only errors explicitly tagged
+ * `voiceSafe` are passed through; everything else is logged and replaced with one spoken line.
+ */
+function toVoiceSafeAutoQuoteError(err: unknown): ApiError {
+  if (err instanceof ApiError && (err.details as { voiceSafe?: boolean } | undefined)?.voiceSafe) {
+    return err;
+  }
+  console.error("[voice:auto-quote] pipeline failed", err);
+  return ApiError.serviceUnavailable(
+    "I have all your shipment details saved, but I could not finish creating the quote just now. Would you like me to try again?",
+    { voiceSafe: true }
+  );
+}
+
+/**
+ * Voice-mode helper: runs the entire orchestration pipeline server-side with the shipper's
+ * already-confirmed advisor details (no UI screens, no human step). Creates the quote, prices it,
+ * finds & notifies nearby carriers, and returns a friendly spoken summary.
+ */
+export async function autoCompleteQuoteOrchestration(
+  userId: string,
+  customerProfileId: string,
+  threadId: string
+): Promise<{ quoteId: string | null; message: string }> {
+  try {
+    return await runAutoCompleteQuoteOrchestration(userId, customerProfileId, threadId);
+  } catch (err) {
+    throw toVoiceSafeAutoQuoteError(err);
+  }
+}
+
+async function runAutoCompleteQuoteOrchestration(
+  userId: string,
+  customerProfileId: string,
+  threadId: string
+): Promise<{ quoteId: string | null; message: string }> {
+  if (!Types.ObjectId.isValid(threadId)) throw ApiError.badRequest("Invalid thread id");
+  const thread = await AssistantThread.findOne({
+    _id: new Types.ObjectId(threadId),
+    ownerUserId: new Types.ObjectId(userId),
+  }).exec();
+  if (!thread) throw ApiError.notFound("Assistant thread not found");
+
+  const st = thread.advisorState;
+  if (
+    !st ||
+    st.flow !== "create_quote" ||
+    !st.pickup ||
+    !st.delivery ||
+    !st.pickupArea ||
+    !st.deliveryArea ||
+    !st.pickupAtIso ||
+    !st.cargoDescription ||
+    !st.weightKg ||
+    !st.urgencyLevel ||
+    !st.shipmentType ||
+    !st.vehicleType
+  ) {
+    throw ApiError.badRequest(
+      "I still need a few details before I can create the quote. Let's continue in chat.",
+      { voiceSafe: true }
+    );
+  }
+
+  const rawUserMessage = (thread.pendingQuoteMessage ?? "").trim() || `Create quote for ${st.pickupArea} to ${st.deliveryArea}.`;
+
+  // 1) Create run + run planner synchronously.
+  const runObjectId = new Types.ObjectId();
+  await QuoteOrchestrationRun.create({
+    _id: runObjectId,
+    ownerUserId: new Types.ObjectId(userId),
+    customerProfileId: new Types.ObjectId(customerProfileId),
+    threadId: thread._id,
+    rawUserMessage,
+    status: "planning",
+    draft: { currency: "USD" },
+    steps: [],
+    taskIndex: 0,
+    graphThreadId: String(runObjectId),
+  });
+  await executeQuoteOrchestrationGraph(runObjectId);
+  await waitForRunStatusChange(runObjectId, ["planning", "running"]);
+
+  // 2) Planner input (urgency) → geo prepare.
+  const quoteType = st.urgencyLevel === "high" || st.urgencyLevel === "critical" ? "urgent" : "normal";
+  await submitQuoteOrchestrationPlanner(customerProfileId, String(runObjectId), { quoteType });
+
+  // 3) Lane input from confirmed advisor details → pricing, carriers, negotiate, assemble.
+  await executePostLaneOrchestration(runObjectId, {
+    pickupArea: st.pickupArea,
+    deliveryArea: st.deliveryArea,
+    pickupAt: st.pickupAtIso,
+    pickup: st.pickup,
+    delivery: st.delivery,
+  });
+
+  const afterLane = await QuoteOrchestrationRun.findById(runObjectId).exec();
+  if (!afterLane) throw ApiError.notFound("Quote orchestration run not found");
+  if (afterLane.status === "failed") {
+    throw ApiError.badRequest(afterLane.errorMessage || "Quote automation failed while pricing the lane.");
+  }
+  if (afterLane.status !== "awaiting_human") {
+    throw ApiError.serviceUnavailable("Quote automation did not reach the review step. Please try again.");
+  }
+
+  // 4) Auto-approve with the confirmed details (suppress the generic note; we add a friendly one).
+  const result = await resumeQuoteOrchestration(
+    userId,
+    customerProfileId,
+    String(runObjectId),
+    {
+      action: "approve",
+      overrides: {
+        pickup: st.pickup,
+        delivery: st.delivery,
+        pickupAt: st.pickupAtIso,
+        pickupArea: st.pickupArea,
+        deliveryArea: st.deliveryArea,
+        cargoDescription: st.cargoDescription,
+        weightKg: st.weightKg,
+        shipmentType: st.shipmentType,
+        vehicleType: st.vehicleType,
+        urgencyLevel: st.urgencyLevel,
+      },
+    },
+    { suppressNote: true }
+  );
+
+  const friendly = `Great news — your quote is created for ${st.pickupArea} to ${st.deliveryArea}, and nearby carriers have been notified. They'll reach out to you shortly. If you have any question about the shipper portal or logistics, I'm happy to help.`;
+  await appendCustomerAssistantNote(userId, threadId, friendly);
+  threadClearAdvisorState(threadId);
+
+  return { quoteId: result.quoteId, message: friendly };
 }
 
 function threadClearAdvisorState(threadId: string) {
